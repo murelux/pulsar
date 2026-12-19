@@ -1,0 +1,101 @@
+name: apt-repo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - ".github/workflows/apt.yml"
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.23"
+          cache-dependency-path: agent/go.mod
+
+      - name: Install dpkg/apt repository tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils gnupg
+
+      - name: Build static binaries and .deb packages
+        run: |
+          VER="$(sed -n 's/^const version = "\([^"]*\)".*/\1/p' agent/main.go | head -n1)"
+          if [ -z "$VER" ]; then
+            echo "::error::Could not read version from agent/main.go"
+            exit 1
+          fi
+          mkdir -p /tmp/pulsar-bin /tmp/pulsar-deb
+          (cd agent && go test -v ./...)
+          (cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/pulsar-bin/pulsar-agent-amd64 .)
+          (cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/pulsar-bin/pulsar-agent-arm64 .)
+          sh agent/deb/build-deb.sh "$VER" amd64 /tmp/pulsar-bin/pulsar-agent-amd64 agent/probes.default.json /tmp/pulsar-deb
+          sh agent/deb/build-deb.sh "$VER" arm64 /tmp/pulsar-bin/pulsar-agent-arm64 agent/probes.default.json /tmp/pulsar-deb
+
+      - name: Import APT GPG signing key
+        id: gpg
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "::error::Missing repository secret APT_GPG_PRIVATE_KEY"
+            exit 1
+          fi
+          if [ -n "$APT_GPG_PASSPHRASE" ]; then
+            printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --yes --pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE" --import
+          else
+            printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --yes --import
+          fi
+          KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ { print $10; exit }')"
+          if [ -z "$KEY_ID" ]; then
+            echo "::error::Failed to resolve imported GPG key fingerprint"
+            exit 1
+          fi
+          echo "key_id=${KEY_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Build signed APT repository
+        env:
+          APT_GPG_KEY_ID: ${{ steps.gpg.outputs.key_id }}
+        run: |
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          REPO="${{ github.event.repository.name }}"
+          SITE_URL="https://${OWNER}.github.io/${REPO}"
+          sh agent/deb/build-apt-repo.sh /tmp/pulsar-deb _apt-site "$SITE_URL"
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _apt-site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

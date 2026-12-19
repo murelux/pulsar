@@ -81,6 +81,30 @@ curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --upgrade
 
 离线回退探测文件位于服务器 `/etc/pulsar-agent/probes.json`，推送模式连上服务端后由 `/admin` 中的「探测地区」统一覆盖。推送令牌以 `0600` 权限保存在 `/etc/pulsar-agent/agent.env` 中，服务端仅保存其 SHA-256 哈希。
 
+### Debian / Ubuntu APT 源安装与随系统升级
+
+`pulsar-agent` 支持通过 GitHub Pages 托管的签名 APT 源安装（systemd 模式），配置一次后即可随 `apt update && apt upgrade` 自动升级：
+
+```bash
+curl -fsSL https://murelux.github.io/pulsar/pulsar-archive-keyring.gpg | sudo tee /usr/share/keyrings/pulsar-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/pulsar-archive-keyring.gpg] https://murelux.github.io/pulsar stable main" | sudo tee /etc/apt/sources.list.d/pulsar.list >/dev/null
+sudo apt update && sudo apt install -y pulsar-agent
+```
+
+首次安装后写入 `/etc/pulsar-agent/agent.env`（权限 `0600`）并启动服务：
+
+```bash
+sudo install -m 0600 /dev/null /etc/pulsar-agent/agent.env
+sudo tee /etc/pulsar-agent/agent.env >/dev/null <<'EOF'
+PULSAR_PUSH_URL=https://status.example.com/api/report
+PULSAR_TOKEN=<NODE_TOKEN>
+PULSAR_INTERVAL=15
+EOF
+sudo systemctl enable --now pulsar-agent
+```
+
+> 后续执行 `sudo apt update && sudo apt upgrade` 升级 `pulsar-agent` 时会自动重启服务并完整保留 `agent.env` 与 `probes.json`。
+
 ## 可选：Cloudflare Tunnel VPC 私有拉取模式
 
 若希望服务器完全不保存上报地址与令牌，可参考 `wrangler.example.jsonc` 在你的私有部署配置中添加任意 `NODE_` 开头的 VPC Service 绑定（例如 `NODE_1`、`NODE_2`），指向各服务器 Tunnel 的 `127.0.0.1:9100`。服务器侧执行不带令牌的安装命令即可启动只读本机 HTTP 监听模式：
