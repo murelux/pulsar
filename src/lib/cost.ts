@@ -49,7 +49,7 @@ export function remaining(node: Priced, days: number | null | undefined): number
  */
 export type Rates = { cny: Record<string, number>; date: string; live: boolean }
 
-export type PrimaryCurrency = "CNY" | "USD" | "GBP" | "EUR" | "JPY"
+export type PrimaryCurrency = "CNY" | "USD" | "TWD" | "GBP" | "EUR" | "JPY" | "KRW"
 
 /** An amount in both counting currencies. */
 export type Both = { cny: number; usd: number }

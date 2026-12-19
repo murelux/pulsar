@@ -3,7 +3,8 @@ import { flushSync } from "react-dom"
 import { EmptyState } from "@/components/EmptyState"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { BackIcon, DoorIcon, RippleIcon, SearchIcon } from "@/components/icons"
-import { SceneMenu, ThemeMenu, type SceneChoice, type SceneId, type ThemeChoice } from "@/components/ThemeMenu"
+import { LangMenu, SceneMenu, ThemeMenu, type SceneChoice, type SceneId, type ThemeChoice } from "@/components/ThemeMenu"
+import { currencyForLang, detectLang, I18nProvider, isLang, stringsFor, type Lang } from "@/lib/i18n"
 
 import { Hero, type HeroVariant } from "@/components/Hero"
 import { NodeHead } from "@/components/NodeCard"
@@ -480,6 +481,22 @@ export default function App() {
 
   useEffect(() => syncTitle(selected?.name, me?.site_name), [selected?.name, me?.site_name])
 
+  const [lang, setLang] = useState<Lang>(() => {
+    const saved = stored("inkpond:lang")
+    return isLang(saved) ? saved : detectLang()
+  })
+  const pickLang = useCallback((next: Lang) => {
+    store("inkpond:lang", next)
+    setLang(next)
+  }, [])
+  useEffect(() => {
+    document.documentElement.lang = lang
+  }, [lang])
+  const t = useMemo(() => stringsFor(lang), [lang])
+  const primary = currencyForLang(lang)
+  const secondary = primary === "USD" ? (settings.primary_currency !== "USD" ? settings.primary_currency : "CNY") : "USD"
+  const i18nValue = useMemo(() => ({ lang, t, currency: primary }), [lang, t, primary])
+
   if (IS_ADMIN_ROUTE) {
     return (
       <ErrorBoundary
@@ -506,12 +523,11 @@ export default function App() {
     </div>
   )
 
-  const primary = settings.primary_currency
-  const secondary = settings.secondary_currency
   const Detail = detailReady ?? LazyDetail
   const notice = settings.notice.trim()
 
   return (
+    <I18nProvider value={i18nValue}>
     <PingConfig value={ping}>
     <div className="flex min-h-svh flex-col">
       <TipLayer />
@@ -526,7 +542,7 @@ export default function App() {
           }}
           className="sr-only rounded-full border bg-popover px-4 py-2 text-sm shadow-sm outline-none focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus-visible:ring-[3px] focus-visible:ring-focus"
         >
-          跳到节点列表
+          {t.skipToNodes}
         </a>
       )}
       <div ref={headRef} className={cn("scene-band relative isolate", tallScene && "tall-scene")}>
@@ -552,12 +568,13 @@ export default function App() {
             <a
               href="/admin"
               className="mr-1 inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-focus"
-              data-tip={me.authed ? "打开管理后台" : "通过 Cloudflare Access 登录"}
+              data-tip={me.authed ? t.adminTipAuthed : t.adminTipGuest}
             >
               <DoorIcon className="size-4" />
-              <span className="hidden sm:inline">{me.authed ? "后台" : "登录"}</span>
+              <span className="hidden sm:inline">{me.authed ? t.admin : t.login}</span>
             </a>
             {config?.pond && <SceneMenu choice={sceneChoice} lastScene={lastScene} onPick={pickScene} />}
+            <LangMenu choice={lang} onPick={pickLang} />
             <ThemeSwitch mode={config?.color_mode ?? null} />
           </div>
         </header>
@@ -675,5 +692,6 @@ export default function App() {
       </footer>
     </div>
     </PingConfig>
+    </I18nProvider>
   )
 }

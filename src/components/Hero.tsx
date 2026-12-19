@@ -5,6 +5,7 @@ import { daysLeft, deployed } from "@/components/NodeCard"
 import { RegionChips } from "@/components/Regions"
 import { type Node } from "@/lib/api"
 import { convertTo, monthly, remaining, sum, type PrimaryCurrency, type Rates } from "@/lib/cost"
+import { useI18n } from "@/lib/i18n"
 import { money, pct, trafficBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -127,6 +128,7 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
   secondary: PrimaryCurrency
   onOpen?: (id: number) => void
 }) {
+  const { t } = useI18n()
   const online = nodes.filter((n) => n.online)
   const offline = nodes.filter((n) => !n.online && deployed(n))
   const add = (pick: (n: Node) => number) => nodes.reduce((total, n) => total + pick(n), 0)
@@ -217,24 +219,24 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
           come before the first card. */}
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-5 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
         {cost && (
-          <Stat label="月均支出" foot={spend.count ? (spent.second || undefined) : "还没有填写价格"}>
+          <Stat label={t.monthlyCost} foot={spend.count ? (spent.second || undefined) : "—"}>
             <span className="tnum">{spend.count ? spent.first : "—"}</span>
           </Stat>
         )}
         {cost && (
-          <Stat label="剩余价值" foot={left.count ? (kept.second || undefined) : "没有可折算的"}>
+          <Stat label={t.remainingValue} foot={left.count ? (kept.second || undefined) : "—"}>
             <span className="tnum">{left.count ? kept.first : "—"}</span>
           </Stat>
         )}
         <Stat
           row
-          label="最近到期"
+          label={t.nextExpiry}
           foot={
             next ? (
               <span className={next.days < 0 ? "text-hot" : next.days <= 7 ? "text-warn" : undefined}>
-                {next.days < 0 ? `已过期 ${-next.days} 天` : next.days === 0 ? "今天到期" : `${next.days} 天后`}
+                {next.days < 0 ? t.expiredDays(-next.days) : next.days === 0 ? t.expiresToday : t.daysLeft(next.days)}
               </span>
-            ) : "都没有到期日"
+            ) : t.noExpiry
           }
         >
           {next && onOpen ? (

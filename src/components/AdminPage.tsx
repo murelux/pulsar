@@ -873,7 +873,10 @@ export function AdminPage() {
                         value={settings.theme_config.primary_currency}
                         onChange={(e) => {
                           const v = e.target.value
-                          const next = v === "USD" || v === "GBP" || v === "EUR" || v === "JPY" ? v : "CNY"
+                          const next =
+                            v === "USD" || v === "TWD" || v === "GBP" || v === "EUR" || v === "JPY" || v === "KRW"
+                              ? v
+                              : "CNY"
                           setSettings({
                             ...settings,
                             theme_config: { ...settings.theme_config, primary_currency: next },
@@ -882,9 +885,11 @@ export function AdminPage() {
                       >
                         <option value="CNY">CNY 人民币</option>
                         <option value="USD">USD 美元</option>
+                        <option value="TWD">TWD 新台币</option>
                         <option value="GBP">GBP 英镑</option>
                         <option value="EUR">EUR 欧元</option>
                         <option value="JPY">JPY 日元</option>
+                        <option value="KRW">KRW 韩元</option>
                       </select>
                     </label>
                     <label className={LABEL}>
@@ -894,7 +899,10 @@ export function AdminPage() {
                         value={settings.theme_config.secondary_currency}
                         onChange={(e) => {
                           const v = e.target.value
-                          const next = v === "CNY" || v === "GBP" || v === "EUR" || v === "JPY" ? v : "USD"
+                          const next =
+                            v === "CNY" || v === "TWD" || v === "GBP" || v === "EUR" || v === "JPY" || v === "KRW"
+                              ? v
+                              : "USD"
                           setSettings({
                             ...settings,
                             theme_config: { ...settings.theme_config, secondary_currency: next },
@@ -903,9 +911,11 @@ export function AdminPage() {
                       >
                         <option value="CNY">CNY 人民币</option>
                         <option value="USD">USD 美元</option>
+                        <option value="TWD">TWD 新台币</option>
                         <option value="GBP">GBP 英镑</option>
                         <option value="EUR">EUR 欧元</option>
                         <option value="JPY">JPY 日元</option>
+                        <option value="KRW">KRW 韩元</option>
                       </select>
                     </label>
                     <label className={cn(LABEL, "sm:col-span-2 lg:col-span-4")}>

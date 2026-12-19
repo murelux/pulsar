@@ -96,6 +96,10 @@
           "label": "美元 (USD)"
         },
         {
+          "value": "TWD",
+          "label": "新台币 (TWD)"
+        },
+        {
           "value": "GBP",
           "label": "英镑 (GBP)"
         },
@@ -106,6 +110,10 @@
         {
           "value": "JPY",
           "label": "日元 (JPY)"
+        },
+        {
+          "value": "KRW",
+          "label": "韩元 (KRW)"
         }
       ]
     },
@@ -125,6 +133,10 @@
           "label": "美元 (USD)"
         },
         {
+          "value": "TWD",
+          "label": "新台币 (TWD)"
+        },
+        {
           "value": "GBP",
           "label": "英镑 (GBP)"
         },
@@ -135,6 +147,10 @@
         {
           "value": "JPY",
           "label": "日元 (JPY)"
+        },
+        {
+          "value": "KRW",
+          "label": "韩元 (KRW)"
         }
       ]
     },

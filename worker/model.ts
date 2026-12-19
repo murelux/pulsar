@@ -45,7 +45,7 @@ export type NodeRecord = {
   metrics: ComputedMetrics | null
 }
 
-export type PrimaryCurrency = "CNY" | "USD" | "GBP" | "EUR" | "JPY"
+export type PrimaryCurrency = "CNY" | "USD" | "TWD" | "GBP" | "EUR" | "JPY" | "KRW"
 
 export type ThemeConfig = {
   notice: string
@@ -643,18 +643,22 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
     if (
       t.primary_currency === "CNY" ||
       t.primary_currency === "USD" ||
+      t.primary_currency === "TWD" ||
       t.primary_currency === "GBP" ||
       t.primary_currency === "EUR" ||
-      t.primary_currency === "JPY"
+      t.primary_currency === "JPY" ||
+      t.primary_currency === "KRW"
     ) {
       theme.primary_currency = t.primary_currency
     }
     if (
       t.secondary_currency === "CNY" ||
       t.secondary_currency === "USD" ||
+      t.secondary_currency === "TWD" ||
       t.secondary_currency === "GBP" ||
       t.secondary_currency === "EUR" ||
-      t.secondary_currency === "JPY"
+      t.secondary_currency === "JPY" ||
+      t.secondary_currency === "KRW"
     ) {
       theme.secondary_currency = t.secondary_currency
     }

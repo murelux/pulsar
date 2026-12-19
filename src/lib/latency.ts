@@ -119,14 +119,11 @@ export function stripProbeProtocol(name: string): string {
   return cleaned || name
 }
 
-/** Formats a probe name for the homepage summary as "<region> <PROTO>" when a region is present. */
+/** Formats a probe name for the homepage summary as the region name without protocol suffix. */
 export function formatCardProbeLabel(name: string): string {
   const meta = parseProbeMeta(name)
-  const proto = meta.protocol === "tcp" ? "TCP" : meta.protocol === "udp" ? "UDP" : ""
-  if (meta.region) {
-    return proto ? `${meta.region} ${proto}` : meta.region
-  }
-  return name
+  if (meta.region) return meta.region
+  return stripProbeProtocol(name)
 }
 
 /** Sorts latency ascending (lowest ms first), placing timeouts before missing samples. */

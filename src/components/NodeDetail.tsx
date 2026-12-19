@@ -17,8 +17,9 @@ import {
   type ProbeCarrier,
 } from "@/lib/latency"
 import { convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
+import { cycleLabel, useI18n } from "@/lib/i18n"
 import {
-  axisTop, bytes, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
+  axisTop, bytes, despike, quarters, rollingMean, cpuName, money, osName, pair,
   RATE_FLOOR, sinceSeen, snugRateAxis, trafficBytes, windows, withGaps,
 } from "@/lib/format"
 import { monthUsage } from "@/lib/traffic"
@@ -752,38 +753,36 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
   // charts; fresh charts render at full opacity right away with no double-fade.
   const dim = !!data && stale
 
+  const { t } = useI18n()
   const days = daysLeft(node)
   const worth = price ? remaining(node, days) : null
-  // An amount in both counting currencies, the operator's first; or as billed
-  // where the rate is unknown.
+  const primaryMoney = (amount: number) => {
+    const val = convertTo(amount, node.currency, primary, rates)
+    return val !== null ? money(val, primary) : money(amount, node.currency)
+  }
   const both = (amount: number) => {
-    const primaryVal = convertTo(amount, node.currency, primary, rates)
-    const first = primaryVal !== null ? money(primaryVal, primary) : money(amount, node.currency)
+    const first = primaryMoney(amount)
     if (secondary === primary) return first
     const secondaryVal = convertTo(amount, node.currency, secondary, rates)
     return secondaryVal !== null ? `${first} · ${money(secondaryVal, secondary)}` : first
   }
-  const billedIn = node.currency.toUpperCase()
   const used = monthUsage(node)
   const expired = days !== null && days < 0
-  // The renewal line in parts, each kept whole on a line of its own: wrapped
-  // anywhere, "到期" broke across two lines. A part after full-width
-  // punctuation is set off by "· " alone, as "）" carries its own space.
-  const renewal: { text: string; tone?: string }[] = [
-    ...(price
-      ? node.price > 0
-        ? [
-            { text: `${money(node.price, node.currency)} / ${cycle(node.billing_cycle)}` },
-            ...(billedIn === primary ? [] : [{ text: `（≈ ${both(node.price)}）` }]),
-          ]
-        : [{ text: "免费" }]
-      : []),
-    !node.expires_at
-      ? { text: "长期" }
-      : expired
-        ? { text: `${node.expires_at} 已过期 ${-days} 天`, tone: "text-warn" }
-        : { text: `${node.expires_at} 到期` },
-  ]
+  // Concise renewal format: "2027-04-06 年付 ( ¥281.64 )"
+  const renewalText = (() => {
+    const datePart = !node.expires_at ? "" : node.expires_at
+    if (!price) {
+      if (!datePart) return t.forever
+      return expired ? `${datePart} ${t.expiredDays(-days!)}` : t.expiresOn(datePart)
+    }
+    if (!(node.price > 0)) {
+      return [datePart, t.free].filter(Boolean).join(" ")
+    }
+    const planPart = `${cycleLabel(node.billing_cycle, t)} ( ${primaryMoney(node.price)} )`
+    if (!datePart) return planPart
+    if (expired) return `${datePart} ${planPart} · ${t.expiredDays(-days!)}`
+    return `${datePart} ${planPart}`
+  })()
 
   return (
     <div className="space-y-4">
@@ -795,20 +794,20 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
           empty, and the two short lists stacked come out about as tall as the
           machine's. */}
       <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
-      <Facts title="机器">
-        <Fact label="系统" value={parts(osName(node.os), node.kernel)} />
+      <Facts title={t.machine}>
+        <Fact label={t.os} value={parts(osName(node.os), node.kernel)} />
         <Fact
           label="CPU"
-          value={node.cpu_name ? `${cpuName(node.cpu_name)} × ${node.cpu_cores}` : `${node.cpu_cores} 核`}
+          value={node.cpu_name ? `${cpuName(node.cpu_name)} × ${node.cpu_cores}` : t.cores(node.cpu_cores)}
         />
-        <Fact label="内存 / 硬盘" value={`${bytes(node.mem_total)} / ${bytes(node.disk_total)}`} />
+        <Fact label={t.memoryDisk} value={`${bytes(node.mem_total)} / ${bytes(node.disk_total)}`} />
         <Fact
-          label="架构"
-          value={parts(node.arch, node.virt !== "none" ? node.virt : "", m ? `${m.procs} 进程` : "")}
+          label={t.arch}
+          value={parts(node.arch, node.virt !== "none" ? node.virt : "", m ? t.procs(m.procs) : "")}
         />
-        <Fact label="负载" value={m ? m.load.map((n) => n.toFixed(2)).join(" · ") : null} />
+        <Fact label={t.load} value={m ? m.load.map((n) => n.toFixed(2)).join(" · ") : null} />
         <Fact
-          label="Swap / 连接"
+          label={t.swapConns}
           value={
             m
               ? parts(node.swap_total > 0 ? pair(m.swap_used, node.swap_total) : "", `TCP ${m.tcp}`, `UDP ${m.udp}`)
@@ -818,38 +817,33 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
         <Fact label="主机名 / 地址" value={parts(node.hostname, node.ip)} />
       </Facts>
       <div className="min-w-0 space-y-6">
-      <Facts title="流量">
-        <Fact label="今日流量" value={`↓ ${trafficBytes(node.day_rx, node.traffic_base)} · ↑ ${trafficBytes(node.day_tx, node.traffic_base)}`} />
+      <Facts title={t.traffic}>
+        <Fact label={t.todayTraffic} value={`↓ ${trafficBytes(node.day_rx, node.traffic_base)} · ↑ ${trafficBytes(node.day_tx, node.traffic_base)}`} />
         <Fact
-          label="本期流量"
+          label={t.monthTraffic}
           value={[
             node.traffic_limit > 0
               ? pair(used, node.traffic_limit, node.traffic_base)
-              : `${trafficBytes(used, node.traffic_base)} · ${FOREVER}`,
+              : `${trafficBytes(used, node.traffic_base)} · ${t.forever}`,
             node.traffic_limit > 0 ? (TRAFFIC_MODES[node.traffic_mode] ?? "") : "",
           ].filter(Boolean).join(" · ")}
         />
-        <Fact label="累计流量" value={`↓ ${trafficBytes(node.total_rx, node.traffic_base)} · ↑ ${trafficBytes(node.total_tx, node.traffic_base)}`} />
+        <Fact label={t.totalTraffic} value={`↓ ${trafficBytes(node.total_rx, node.traffic_base)} · ↑ ${trafficBytes(node.total_tx, node.traffic_base)}`} />
       </Facts>
-      <Facts title={price ? "费用" : "到期"}>
+      <Facts title={price ? t.cost : t.expiry}>
         <Fact
-          label={price ? "续费" : "到期"}
-          value={renewal.map((part, i) => (
-            <span key={i}>
-              {i > 0 && (part.text.startsWith("（") ? "" : renewal[i - 1].text.endsWith("）") ? "· " : " · ")}
-              <span className={`whitespace-nowrap ${part.tone ?? ""}`}>{part.text}</span>
-            </span>
-          ))}
+          label={price ? t.renewal : t.expiry}
+          value={<span className={expired ? "whitespace-nowrap text-warn" : "whitespace-nowrap"}>{renewalText}</span>}
         />
         {/* Said when the term runs out today or has run out, rather than the
             line going without a word: what is left of such a plan is nothing. */}
         <Fact
-          label="剩余价值"
+          label={t.remainingValue}
           value={
             worth !== null ? (
-              `${both(worth)} · 剩 ${days} 天`
+              `${both(worth)} · ${t.daysLeft(days!)}`
             ) : price && days !== null && days <= 0 && node.price > 0 ? (
-              <span className="text-warn">{days === 0 ? "今天到期" : `已过期 ${-days} 天`}</span>
+              <span className="text-warn">{days === 0 ? t.expiresToday : t.expiredDays(-days)}</span>
             ) : null
           }
         />

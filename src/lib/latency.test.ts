@@ -70,9 +70,10 @@ eq(stripProbeProtocol("TCP"), "TCP", "仅含协议名时保留原名")
 eq(parseProbeMeta("北京 电信 TCP"), { region: "北京", carrier: "电信", protocol: "tcp" }, "解析北京电信 TCP")
 eq(parseProbeMeta("深圳 移动 UDP"), { region: "深圳", carrier: "移动", protocol: "udp" }, "解析深圳移动 UDP")
 eq(parseProbeMeta("联通 TCP"), { region: "", carrier: "联通", protocol: "tcp" }, "兼容无地区的旧探测名")
-eq(formatCardProbeLabel("北京 电信 TCP"), "北京 TCP", "首页显示地区+协议")
-eq(formatCardProbeLabel("深圳 移动 UDP"), "深圳 UDP", "首页显示地区+UDP")
-eq(formatCardProbeLabel("电信 TCP"), "电信 TCP", "无地区时回退原名")
+eq(formatCardProbeLabel("北京 电信 TCP"), "北京", "首页仅显示地区")
+eq(formatCardProbeLabel("上海 TCP"), "上海", "首页去掉 TCP")
+eq(formatCardProbeLabel("深圳 移动 UDP"), "深圳", "首页仅显示地区")
+eq(formatCardProbeLabel("电信 TCP"), "电信", "无地区时去掉协议后缀")
 eq([undefined, 200, null, 35, 120].sort(compareLatencyAsc), [35, 120, 200, null, undefined], "延迟按低到高排序")
 
 if (failed) {

@@ -290,3 +290,13 @@ export const CheckIcon = memo(function CheckIcon(p: Props) {
     </Icon>
   )
 })
+
+/** A globe outline: language selector. */
+export const LangIcon = memo(function LangIcon(p: Props) {
+  return (
+    <Icon {...p}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5a13.5 13.5 0 0 1 0 17M12 3.5a13.5 13.5 0 0 0 0 17" />
+    </Icon>
+  )
+})

@@ -8,6 +8,7 @@ import {
   GhostOffIcon,
   KoiIcon,
   KoiOffIcon,
+  LangIcon,
   MoonIcon,
   PineIcon,
   PlumIcon,
@@ -15,6 +16,7 @@ import {
 } from "@/components/icons"
 import type { SceneChoice, SceneId } from "@/components/SceneStage"
 import { preloadBamboo } from "@/lib/bamboo"
+import { LANGS, useI18n, type Lang } from "@/lib/i18n"
 import { preloadPond } from "@/lib/pond"
 import { preloadRealm } from "@/lib/realm"
 
@@ -44,17 +46,43 @@ const ICON_BUTTON =
  * The visitor's palette: light, dark, or follow system.
  */
 export function ThemeMenu({ choice, onPick }: { choice: ThemeChoice; onPick: (choice: ThemeChoice) => void }) {
-  const current = CHOICES.find((c) => c.value === choice)!
+  const { t } = useI18n()
+  const items = CHOICES.map((c) => ({
+    ...c,
+    label: c.value === "light" ? t.themeLight : c.value === "dark" ? t.themeDark : t.themeAuto,
+  }))
+  const current = items.find((c) => c.value === choice)!
   return (
     <ChoiceMenu
-      label="配色"
-      title={`配色：${current.label}`}
+      label={t.themeMenu}
+      title={`${t.themeMenu}: ${current.label}`}
       value={choice}
-      items={CHOICES}
+      items={items}
       onPick={(next) => onPick(next)}
       buttonClassName={ICON_BUTTON}
     >
       <current.Icon className="size-[18px]" />
+    </ChoiceMenu>
+  )
+}
+
+/**
+ * Language selector placed between the scene and palette icons.
+ */
+export function LangMenu({ choice, onPick }: { choice: Lang; onPick: (lang: Lang) => void }) {
+  const { t } = useI18n()
+  const current = LANGS.find((l) => l.value === choice) ?? LANGS[0]
+  const items = LANGS.map((l) => ({ ...l, Icon: LangIcon }))
+  return (
+    <ChoiceMenu
+      label={t.langMenu}
+      title={`${t.langMenu}: ${current.label}`}
+      value={choice}
+      items={items}
+      onPick={(next) => onPick(next)}
+      buttonClassName={ICON_BUTTON}
+    >
+      <LangIcon className="size-[18px]" />
     </ChoiceMenu>
   )
 }
@@ -72,14 +100,27 @@ export function SceneMenu({
   lastScene: SceneId
   onPick: (choice: SceneChoice) => void
 }) {
+  const { t } = useI18n()
+  const sceneLabel = (v: SceneChoice) =>
+    v === "wraith"
+      ? t.sceneWraith
+      : v === "pond"
+        ? t.scenePond
+        : v === "bamboo"
+          ? t.sceneBamboo
+          : v === "plum"
+            ? t.scenePlum
+            : v === "pine"
+              ? t.scenePine
+              : t.sceneOff
   const offIcon: MenuIcon = lastScene === "wraith" ? GhostOffIcon : lastScene === "pond" ? KoiOffIcon : EyeOffSceneIcon
-  const current = SCENES.find((s) => s.value === choice)!
-  const CurrentIcon = current.Icon ?? offIcon
-  const items = SCENES.map((item) => ({ ...item, Icon: item.Icon ?? offIcon }))
+  const items = SCENES.map((item) => ({ ...item, label: sceneLabel(item.value), Icon: item.Icon ?? offIcon }))
+  const current = items.find((s) => s.value === choice)!
+  const CurrentIcon = current.Icon
   return (
     <ChoiceMenu
-      label="场景"
-      title={`场景：${current.label}`}
+      label={t.sceneMenu}
+      title={`${t.sceneMenu}: ${current.label}`}
       value={choice}
       items={items}
       onPick={(next) => onPick(next)}

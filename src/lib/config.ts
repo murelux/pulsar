@@ -11,8 +11,8 @@ export type Config = {
   footer: string
   show_price: boolean
   show_cost: boolean
-  primary_currency: "CNY" | "USD" | "GBP" | "EUR" | "JPY"
-  secondary_currency: "CNY" | "USD" | "GBP" | "EUR" | "JPY"
+  primary_currency: "CNY" | "USD" | "TWD" | "GBP" | "EUR" | "JPY" | "KRW"
+  secondary_currency: "CNY" | "USD" | "TWD" | "GBP" | "EUR" | "JPY" | "KRW"
   live_rates: boolean
   show_ping: boolean
   ping_hours: "1" | "6" | "24"
