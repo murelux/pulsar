@@ -259,6 +259,12 @@ export type Strings = {
   cycleYearly: string
   cycleMonths: (n: number) => string
   cycleYears: (n: number) => string
+  unitMonth: string
+  unitQuarter: string
+  unitSemiannual: string
+  unitYear: string
+  unitMonths: (n: number) => string
+  unitYears: (n: number) => string
 }
 
 const DICT: Record<Lang, Strings> = {
@@ -466,6 +472,12 @@ const DICT: Record<Lang, Strings> = {
     cycleYearly: "年付",
     cycleMonths: (n) => `${n} 个月付`,
     cycleYears: (n) => `${n} 年付`,
+    unitMonth: "月",
+    unitQuarter: "季",
+    unitSemiannual: "半年",
+    unitYear: "年",
+    unitMonths: (n) => `${n}月`,
+    unitYears: (n) => `${n}年`,
   },
   "zh-TW": {
     skipToNodes: "跳至節點清單",
@@ -671,6 +683,12 @@ const DICT: Record<Lang, Strings> = {
     cycleYearly: "年付",
     cycleMonths: (n) => `${n} 個月付`,
     cycleYears: (n) => `${n} 年付`,
+    unitMonth: "月",
+    unitQuarter: "季",
+    unitSemiannual: "半年",
+    unitYear: "年",
+    unitMonths: (n) => `${n}月`,
+    unitYears: (n) => `${n}年`,
   },
   en: {
     skipToNodes: "Skip to nodes",
@@ -876,6 +894,12 @@ const DICT: Record<Lang, Strings> = {
     cycleYearly: "Yearly",
     cycleMonths: (n) => `${n}mo`,
     cycleYears: (n) => `${n}yr`,
+    unitMonth: "mo",
+    unitQuarter: "qtr",
+    unitSemiannual: "6mo",
+    unitYear: "yr",
+    unitMonths: (n) => `${n}mo`,
+    unitYears: (n) => `${n}yr`,
   },
   ja: {
     skipToNodes: "ノード一覧へ",
@@ -1081,6 +1105,12 @@ const DICT: Record<Lang, Strings> = {
     cycleYearly: "年額",
     cycleMonths: (n) => `${n} ヶ月`,
     cycleYears: (n) => `${n} 年`,
+    unitMonth: "月",
+    unitQuarter: "四半期",
+    unitSemiannual: "半年",
+    unitYear: "年",
+    unitMonths: (n) => `${n}ヶ月`,
+    unitYears: (n) => `${n}年`,
   },
   ko: {
     skipToNodes: "노드 목록으로",
@@ -1286,6 +1316,12 @@ const DICT: Record<Lang, Strings> = {
     cycleYearly: "연간",
     cycleMonths: (n) => `${n}개월`,
     cycleYears: (n) => `${n}년`,
+    unitMonth: "월",
+    unitQuarter: "분기",
+    unitSemiannual: "반기",
+    unitYear: "년",
+    unitMonths: (n) => `${n}개월`,
+    unitYears: (n) => `${n}년`,
   },
 }
 
@@ -1307,6 +1343,17 @@ export function cycleLabel(billing: string, t: Strings): string {
   if (months === 6) return t.cycleSemiannual
   if (months === 12) return t.cycleYearly
   return months % 12 ? t.cycleMonths(months) : t.cycleYears(months / 12)
+}
+
+export function cycleUnit(billing: string, t: Strings): string {
+  if (billing === "once") return ""
+  const months = NAMED_CYCLES[billing] ?? Number(/^(\d+)m$/.exec(billing)?.[1])
+  if (!months) return ""
+  if (months === 1) return t.unitMonth
+  if (months === 3) return t.unitQuarter
+  if (months === 6) return t.unitSemiannual
+  if (months === 12) return t.unitYear
+  return months % 12 ? t.unitMonths(months) : t.unitYears(months / 12)
 }
 
 export function uptimeText(seconds: number, t: Strings): string {

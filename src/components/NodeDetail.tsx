@@ -17,7 +17,7 @@ import {
   type ProbeCarrier,
 } from "@/lib/latency"
 import { convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
-import { carrierText, cycleLabel, trafficModeLabel, useI18n, windowLabel } from "@/lib/i18n"
+import { carrierText, cycleLabel, cycleUnit, trafficModeLabel, useI18n, windowLabel } from "@/lib/i18n"
 import {
   axisTop, bytes, despike, quarters, rollingMean, cpuName, money, osName, pair,
   RATE_FLOOR, sinceSeen, snugRateAxis, trafficBytes, windows, withGaps,
@@ -769,7 +769,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
   }
   const used = monthUsage(node)
   const expired = days !== null && days < 0
-  // Concise renewal format: "2027-04-06 年付 ( ¥281.64 )"
+  // Concise renewal format: "2027-04-06 续费 ¥281.64/年"
   const renewalText = (() => {
     const datePart = !node.expires_at ? "" : node.expires_at
     if (!price) {
@@ -779,10 +779,12 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
     if (!(node.price > 0)) {
       return [datePart, t.free].filter(Boolean).join(" ")
     }
-    const planPart = `${cycleLabel(node.billing_cycle, t)} ( ${primaryMoney(node.price)} )`
+    const unit = cycleUnit(node.billing_cycle, t)
+    const amount = primaryMoney(node.price)
+    const planPart = unit ? `${amount}/${unit}` : `${amount} ${cycleLabel(node.billing_cycle, t)}`
     if (!datePart) return planPart
-    if (expired) return `${datePart} ${planPart} · ${t.expiredDays(-days!)}`
-    return `${datePart} ${planPart}`
+    const line = unit ? `${datePart} ${t.renewal} ${planPart}` : `${datePart} ${planPart}`
+    return expired ? `${line} · ${t.expiredDays(-days!)}` : line
   })()
 
   return (
