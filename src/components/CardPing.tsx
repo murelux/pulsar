@@ -7,6 +7,7 @@ import {
   formatCardProbeLabel,
   MID_MS,
   pickProbes,
+  probeProtocol,
   recent,
   SLOW_MS,
 } from "@/lib/latency"
@@ -283,9 +284,10 @@ export function probeLines(data: PingData | null | undefined, wanted: string, ho
   const start = end - span
   const normalizedWanted = wanted.trim()
   const useAll = !normalizedWanted || normalizedWanted === LEGACY_DEFAULT_PROBES
-  const selected = useAll
+  const selected = (useAll
     ? Object.entries(data.probes).map(([id, name]) => [Number(id), name] as [number, string])
     : pickProbes(data.probes, normalizedWanted)
+  ).filter(([, name]) => probeProtocol(name) !== "udp")
   const lines = selected.map(([id, name]) => {
     const rows = data.ping!.filter((p) => p.task_id === id).sort((a, b) => a.ts - b.ts)
     const buckets: (number | null)[][] = Array.from({ length: SLOTS }, () => [])

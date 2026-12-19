@@ -149,6 +149,8 @@ export class PulsarHub extends DurableObject<Env> {
         );
       `)
 
+      sql.exec("DELETE FROM ping_minute WHERE lower(name) LIKE '%udp%'")
+
       const existingSettings = sql.exec<{ data: string }>("SELECT data FROM settings WHERE id = 1").toArray()[0]
       if (!existingSettings) {
         const seed: SiteSettings = {
@@ -244,6 +246,7 @@ export class PulsarHub extends DurableObject<Env> {
     const sql = this.ctx.storage.sql
     try {
       for (const p of probes) {
+        if (/udp/i.test(p.name) || /udp/i.test(p.type)) continue
         const pTs = Math.floor(p.ts / 30) * 30
         sql.exec(
           `INSERT OR REPLACE INTO ping_minute (node_id, task_id, name, ts, latency, ok)
@@ -304,6 +307,7 @@ export class PulsarHub extends DurableObject<Env> {
         metrics.procs,
       )
       for (const p of probes) {
+        if (/udp/i.test(p.name) || /udp/i.test(p.type)) continue
         const pTs = Math.floor(p.ts / 30) * 30
         sql.exec(
           `INSERT OR REPLACE INTO ping_minute (node_id, task_id, name, ts, latency, ok)
@@ -841,7 +845,7 @@ export class PulsarHub extends DurableObject<Env> {
     if (series === "ping") {
       const rows = sql
         .exec<{ task_id: number; name: string; ts: number; latency: number | null; ok: number }>(
-          "SELECT task_id, name, ts, latency, ok FROM ping_minute WHERE node_id = ? AND ts >= ? ORDER BY ts ASC",
+          "SELECT task_id, name, ts, latency, ok FROM ping_minute WHERE node_id = ? AND ts >= ? AND lower(name) NOT LIKE '%udp%' ORDER BY ts ASC",
           nodeId,
           fromSec,
         )

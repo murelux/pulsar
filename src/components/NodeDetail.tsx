@@ -225,7 +225,6 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
   const [picked, setPicked] = useState({ resources: 6, latency: 6 })
   const hours = picked[tab]
   const [smooth, setSmooth] = useState(false)
-  const [pingProto, setPingProto] = useState<"tcp" | "udp" | "all">("tcp")
   const [selectedCarrier, setSelectedCarrier] = useState<ProbeCarrier | null>(null)
   // Probes switched off. Hiding a slow one is what makes the fast ones readable,
   // as the axis rescales to what remains.
@@ -483,34 +482,13 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
           const meta = parseProbeMeta(name)
           return { id, name, proto: meta.protocol, carrier: meta.carrier, region: meta.region, points, loss }
         })
-        .filter((s) => s.points.length > 0),
+        .filter((s) => s.points.length > 0 && s.proto !== "udp"),
     [data],
-  )
-  const protoCounts = useMemo(() => {
-    let tcp = 0
-    let udp = 0
-    let other = 0
-    for (const s of pingSeries) {
-      if (s.proto === "tcp") tcp++
-      else if (s.proto === "udp") udp++
-      else other++
-    }
-    return { tcp, udp, other }
-  }, [pingSeries])
-  const hasProtoToggle = protoCounts.tcp > 0 && protoCounts.udp > 0
-  const effectiveProto: "tcp" | "udp" | "all" = hasProtoToggle
-    ? pingProto === "all" && protoCounts.other === 0
-      ? "tcp"
-      : pingProto
-    : "all"
-  const protoPingSeries = useMemo(
-    () => (effectiveProto === "all" ? pingSeries : pingSeries.filter((s) => s.proto === effectiveProto)),
-    [pingSeries, effectiveProto],
   )
   const presentCarriers = useMemo(() => {
     const order: ProbeCarrier[] = ["电信", "联通", "移动"]
-    return order.filter((c) => protoPingSeries.some((s) => s.carrier === c))
-  }, [protoPingSeries])
+    return order.filter((c) => pingSeries.some((s) => s.carrier === c))
+  }, [pingSeries])
   const hasCarrierToggle = presentCarriers.length > 1
   const effectiveCarrier: ProbeCarrier | null = hasCarrierToggle
     ? selectedCarrier && presentCarriers.includes(selectedCarrier)
@@ -519,25 +497,20 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
     : null
   const visiblePingSeries = useMemo(() => {
     const filtered = effectiveCarrier
-      ? protoPingSeries.filter((s) => s.carrier === effectiveCarrier || s.carrier === "other")
-      : protoPingSeries
-    return filtered.map((s) => {
-      const chipLabel = s.region
-        ? s.region
-        : hasProtoToggle && effectiveProto !== "all"
-          ? stripProbeProtocol(s.name)
-          : s.name
-      return { ...s, chipLabel }
-    })
-  }, [protoPingSeries, effectiveCarrier, hasProtoToggle, effectiveProto])
+      ? pingSeries.filter((s) => s.carrier === effectiveCarrier || s.carrier === "other")
+      : pingSeries
+    return filtered.map((s) => ({
+      ...s,
+      chipLabel: s.region || (s.carrier !== "other" ? s.carrier : stripProbeProtocol(s.name)),
+    }))
+  }, [pingSeries, effectiveCarrier])
   const rankedProbes = useMemo(() => {
     return visiblePingSeries
       .map((s) => {
         const last = s.points[s.points.length - 1]
         const latest: number | null | undefined = last ? last.latency : undefined
         const regionLabel = s.region || (s.carrier !== "other" ? s.carrier : stripProbeProtocol(s.name))
-        const protoLabel = s.proto === "tcp" ? "TCP" : s.proto === "udp" ? "UDP" : ""
-        return { id: s.id, name: s.name, regionLabel, protoLabel, latest }
+        return { id: s.id, name: s.name, regionLabel, latest }
       })
       .sort((a, b) => compareLatencyAsc(a.latest, b.latest) || a.id - b.id)
   }, [visiblePingSeries])
@@ -960,29 +933,6 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
               </button>
             ))}
           </div>
-          {tab === "latency" && hasProtoToggle && (
-            <div role="group" aria-label="延迟协议" className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 sm:h-7">
-              {([
-                ["tcp", "TCP"],
-                ["udp", "UDP"],
-                ...(protoCounts.other > 0 ? ([["all", "全部"]] as const) : []),
-              ] as const).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={effectiveProto === value}
-                  onClick={() => setPingProto(value)}
-                  className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:h-6 ${RING} ${
-                    effectiveProto === value
-                      ? "bg-card text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
           {tab === "latency" && hasCarrierToggle && (
             <div role="group" aria-label="运营商" className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 sm:h-7">
               {presentCarriers.map((carrier) => {
@@ -1152,12 +1102,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                               className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-1.5 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs"
                             >
                               <span className="tnum text-muted-foreground">{idx + 1}</span>
-                              <span className="truncate font-medium">
-                                {item.regionLabel}
-                                {hasProtoToggle && effectiveProto === "all" && item.protoLabel ? (
-                                  <span className="ml-1 text-[10px] font-normal text-muted-foreground">{item.protoLabel}</span>
-                                ) : null}
-                              </span>
+                              <span className="truncate font-medium">{item.regionLabel}</span>
                               <span className={`tnum text-right whitespace-nowrap ${tone}`}>{valueLabel}</span>
                             </div>
                           )
