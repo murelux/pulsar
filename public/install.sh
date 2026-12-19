@@ -21,11 +21,8 @@ set -eu
 #   curl -fsSL https://example.com/install.sh | sudo sh -s -- --uninstall
 
 DEFAULT_ORIGIN="__PULSAR_ORIGIN__"
+UNSET_ORIGIN="__PULSAR""_ORIGIN__"
 BASE_URL="${PULSAR_URL:-$DEFAULT_ORIGIN}"
-if [ "$BASE_URL" = "__PULSAR_ORIGIN__" ]; then
-  echo "Missing --url or PULSAR_URL (this script is normally served dynamically by Pulsar Worker)." >&2
-  exit 1
-fi
 LISTEN="127.0.0.1:9100"
 MODE="auto"
 TOKEN="${PULSAR_TOKEN:-}"
@@ -91,6 +88,12 @@ if [ "$TOKEN_STDIN" -eq 1 ]; then
 fi
 
 BASE_URL="${BASE_URL%/}"
+if [ "$UNINSTALL" -ne 1 ]; then
+  if [ -z "$BASE_URL" ] || [ "$BASE_URL" = "$UNSET_ORIGIN" ]; then
+    echo "Missing --url or PULSAR_URL (this script is normally served dynamically by Pulsar Worker)." >&2
+    exit 1
+  fi
+fi
 if [ -n "$TOKEN" ]; then
   if [ -z "$PUSH_URL" ]; then
     PUSH_URL="${BASE_URL}/api/report"
