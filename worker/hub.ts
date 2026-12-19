@@ -239,6 +239,28 @@ export class PulsarHub extends DurableObject<Env> {
     )
   }
 
+  private writePings(nodeId: number, probes: AgentProbeSample[]) {
+    if (!probes.length) return
+    const sql = this.ctx.storage.sql
+    try {
+      for (const p of probes) {
+        const pTs = Math.floor(p.ts / 30) * 30
+        sql.exec(
+          `INSERT OR REPLACE INTO ping_minute (node_id, task_id, name, ts, latency, ok)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          nodeId,
+          p.id,
+          p.name,
+          pTs,
+          p.latency,
+          p.ok ? 1 : 0,
+        )
+      }
+    } catch {
+      // Ignore transient ping write errors.
+    }
+  }
+
   private writeHistory(
     nodeId: number,
     ts: number,
@@ -404,7 +426,12 @@ export class PulsarHub extends DurableObject<Env> {
     ok: boolean
     status: number
     probes_version?: string
-    probes_config?: { interval_seconds: number; timeout_ms: number; probes: ProbeTargetConfig[] }
+    probes_config?: {
+      report_interval_seconds: number
+      interval_seconds: number
+      timeout_ms: number
+      probes: ProbeTargetConfig[]
+    }
   }> {
     const tokenHash = await sha256Hex(bearerToken)
     let matched: NodeRecord | undefined
@@ -433,6 +460,8 @@ export class PulsarHub extends DurableObject<Env> {
     if (shouldPersist) {
       this.prune(nowSec)
       this.lastHistorySec.set(matched.id, nowSec)
+    } else if (snap.probes.length > 0) {
+      this.writePings(matched.id, snap.probes)
     }
     this.broadcast()
     const cfg = this.loadSettings().probe_config ?? DEFAULT_PROBE_CONFIG
@@ -443,6 +472,7 @@ export class PulsarHub extends DurableObject<Env> {
         status: 200,
         probes_version: ver,
         probes_config: {
+          report_interval_seconds: cfg.report_interval_seconds,
           interval_seconds: cfg.interval_seconds,
           timeout_ms: cfg.timeout_ms,
           probes: cfg.probes,

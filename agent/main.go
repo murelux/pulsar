@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-const version = "1.2.1"
+const version = "1.2.2"
 
 type ReportResponse struct {
 	OK            bool             `json:"ok"`
@@ -33,9 +33,10 @@ type ReportResponse struct {
 }
 
 type ProbeConfigFile struct {
-	IntervalSeconds int           `json:"interval_seconds"`
-	TimeoutMS       int           `json:"timeout_ms"`
-	Probes          []ProbeTarget `json:"probes"`
+	ReportIntervalSeconds int           `json:"report_interval_seconds"`
+	IntervalSeconds       int           `json:"interval_seconds"`
+	TimeoutMS             int           `json:"timeout_ms"`
+	Probes                []ProbeTarget `json:"probes"`
 }
 
 type ProbeTarget struct {
@@ -81,14 +82,23 @@ type Snapshot struct {
 	Probes    []ProbeSample `json:"probes"`
 }
 
+type dnsCacheEntry struct {
+	addr      string
+	expiresAt time.Time
+}
+
 type collector struct {
 	procDir  string
 	rootDir  string
 	probeCfg ProbeConfigFile
 
-	mu            sync.RWMutex
-	probes        []ProbeSample
-	probesVersion string
+	mu             sync.RWMutex
+	probes         []ProbeSample
+	probesSeq      uint64
+	sentProbesSeq  uint64
+	probesVersion  string
+	reportInterval time.Duration
+	dnsCache       map[string]dnsCacheEntry
 
 	staticOnce sync.Once
 	osName     string
@@ -100,15 +110,24 @@ type collector struct {
 
 func newCollector(procDir, rootDir string, probeCfg ProbeConfigFile) *collector {
 	if probeCfg.IntervalSeconds < 5 {
-		probeCfg.IntervalSeconds = 30
+		probeCfg.IntervalSeconds = 60
 	}
 	if probeCfg.TimeoutMS < 200 {
 		probeCfg.TimeoutMS = 2500
 	}
+	reportSec := probeCfg.ReportIntervalSeconds
+	if reportSec < 1 {
+		reportSec = 15
+	}
+	if reportSec > 300 {
+		reportSec = 300
+	}
 	return &collector{
-		procDir:  procDir,
-		rootDir:  rootDir,
-		probeCfg: probeCfg,
+		procDir:        procDir,
+		rootDir:        rootDir,
+		probeCfg:       probeCfg,
+		reportInterval: time.Duration(reportSec) * time.Second,
+		dnsCache:       make(map[string]dnsCacheEntry),
 	}
 }
 
@@ -362,6 +381,8 @@ func (c *collector) snapshot() Snapshot {
 	return s
 }
 
+const dnsCacheTTL = 5 * time.Minute
+
 // resolveTargetIP resolves hostnames to an IP literal BEFORE timing so DNS lookup
 // latency never pollutes TCP RTT. IPv4 is preferred to avoid dual-stack drift jumps.
 func resolveTargetIP(ctx context.Context, target string) (string, error) {
@@ -384,6 +405,27 @@ func resolveTargetIP(ctx context.Context, target string) (string, error) {
 		}
 	}
 	return net.JoinHostPort(chosen.String(), port), nil
+}
+
+func (c *collector) resolveCached(ctx context.Context, target string) (string, error) {
+	now := time.Now()
+	c.mu.RLock()
+	entry, ok := c.dnsCache[target]
+	c.mu.RUnlock()
+	if ok && now.Before(entry.expiresAt) {
+		return entry.addr, nil
+	}
+	addr, err := resolveTargetIP(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	if c.dnsCache == nil {
+		c.dnsCache = make(map[string]dnsCacheEntry)
+	}
+	c.dnsCache[target] = dnsCacheEntry{addr: addr, expiresAt: now.Add(dnsCacheTTL)}
+	c.mu.Unlock()
+	return addr, nil
 }
 
 func medianFloat64(xs []float64) float64 {
@@ -409,19 +451,21 @@ func medianFloat64(xs []float64) float64 {
 }
 
 func probeTCPOnce(addr string, timeout time.Duration) (float64, bool) {
+	dialer := net.Dialer{Timeout: timeout, KeepAlive: -1}
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	conn, err := dialer.Dial("tcp", addr)
+	elapsed := time.Since(start)
 	if err != nil {
 		return 0, false
 	}
 	_ = conn.Close()
-	ms := float64(time.Since(start).Microseconds()) / 1000.0
+	ms := float64(elapsed.Microseconds()) / 1000.0
 	return ms, true
 }
 
-func probeTCP(target string, timeout time.Duration) (float64, bool) {
+func probeTCPWithResolver(target string, timeout time.Duration, resolve func(context.Context, string) (string, error)) (float64, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	addr, err := resolveTargetIP(ctx, target)
+	addr, err := resolve(ctx, target)
 	cancel()
 	if err != nil {
 		return 0, false
@@ -440,6 +484,10 @@ func probeTCP(target string, timeout time.Duration) (float64, bool) {
 		return 0, false
 	}
 	return round2(medianFloat64(okValues)), true
+}
+
+func probeTCP(target string, timeout time.Duration) (float64, bool) {
+	return probeTCPWithResolver(target, timeout, resolveTargetIP)
 }
 
 func buildDNSQuery(domain string) ([]byte, uint16) {
@@ -521,7 +569,7 @@ func (c *collector) runProbesOnce() {
 			case "udp-dns", "udp":
 				ms, ok = probeUDPDNS(target.Target, timeout)
 			default:
-				ms, ok = probeTCP(target.Target, timeout)
+				ms, ok = probeTCPWithResolver(target.Target, timeout, c.resolveCached)
 			}
 			sample := ProbeSample{
 				ID:   target.ID,
@@ -540,7 +588,37 @@ func (c *collector) runProbesOnce() {
 	wg.Wait()
 	c.mu.Lock()
 	c.probes = results
+	c.probesSeq++
 	c.mu.Unlock()
+}
+
+func (c *collector) snapshotForPush() (Snapshot, uint64) {
+	snap := c.snapshot()
+	c.mu.RLock()
+	seq := c.probesSeq
+	sent := c.sentProbesSeq
+	c.mu.RUnlock()
+	if seq == sent {
+		snap.Probes = []ProbeSample{}
+	}
+	return snap, seq
+}
+
+func (c *collector) markProbesSent(seq uint64) {
+	c.mu.Lock()
+	if seq > c.sentProbesSeq {
+		c.sentProbesSeq = seq
+	}
+	c.mu.Unlock()
+}
+
+func (c *collector) getReportInterval() time.Duration {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.reportInterval < time.Second {
+		return 15 * time.Second
+	}
+	return c.reportInterval
 }
 
 func (c *collector) getProbesVersion() string {
@@ -554,8 +632,13 @@ func (c *collector) applyRemoteProbeConfig(ver string, raw ProbeConfigFile) {
 	c.mu.Lock()
 	c.probeCfg = clean
 	c.probesVersion = ver
+	if clean.ReportIntervalSeconds >= 1 && clean.ReportIntervalSeconds <= 300 {
+		c.reportInterval = time.Duration(clean.ReportIntervalSeconds) * time.Second
+	}
+	// Reset cached DNS entries when targets change so new endpoints resolve fresh.
+	c.dnsCache = make(map[string]dnsCacheEntry)
 	c.mu.Unlock()
-	log.Printf("updated probe config from server (version=%s, targets=%d, interval=%ds)", ver, len(clean.Probes), clean.IntervalSeconds)
+	log.Printf("updated config from server (version=%s, report=%ds, probe=%ds, targets=%d)", ver, clean.ReportIntervalSeconds, clean.IntervalSeconds, len(clean.Probes))
 	go c.runProbesOnce()
 }
 
@@ -582,8 +665,14 @@ func (c *collector) startProber(stop <-chan struct{}) {
 }
 
 func normalizeProbeConfig(cfg ProbeConfigFile) ProbeConfigFile {
+	if cfg.ReportIntervalSeconds < 0 {
+		cfg.ReportIntervalSeconds = 15
+	}
+	if cfg.ReportIntervalSeconds > 300 {
+		cfg.ReportIntervalSeconds = 300
+	}
 	if cfg.IntervalSeconds < 5 {
-		cfg.IntervalSeconds = 30
+		cfg.IntervalSeconds = 60
 	}
 	if cfg.IntervalSeconds > 300 {
 		cfg.IntervalSeconds = 300
@@ -721,6 +810,9 @@ func runPushLoop(ctx context.Context, c *collector, pushURL, token string, inter
 	if interval < time.Second {
 		interval = time.Second
 	}
+	c.mu.Lock()
+	c.reportInterval = interval
+	c.mu.Unlock()
 	client := &http.Client{Timeout: 8 * time.Second}
 	backoff := time.Second
 	timer := time.NewTimer(0)
@@ -730,8 +822,9 @@ func runPushLoop(ctx context.Context, c *collector, pushURL, token string, inter
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+			snap, seq := c.snapshotForPush()
 			reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			reply, err := sendReport(reqCtx, client, pushURL, token, c.getProbesVersion(), c.snapshot())
+			reply, err := sendReport(reqCtx, client, pushURL, token, c.getProbesVersion(), snap)
 			cancel()
 			if err != nil {
 				log.Printf("push failed: %v (retry in %s)", err, backoff)
@@ -741,11 +834,12 @@ func runPushLoop(ctx context.Context, c *collector, pushURL, token string, inter
 					backoff = 30 * time.Second
 				}
 			} else {
+				c.markProbesSent(seq)
 				if reply != nil && reply.ProbesConfig != nil && reply.ProbesVersion != "" {
 					c.applyRemoteProbeConfig(reply.ProbesVersion, *reply.ProbesConfig)
 				}
 				backoff = time.Second
-				timer.Reset(interval)
+				timer.Reset(c.getReportInterval())
 			}
 		}
 	}
@@ -769,7 +863,7 @@ func main() {
 	pushURL := flag.String("push-url", envOr("PULSAR_PUSH_URL", ""), "HTTPS report endpoint URL (enables push mode)")
 	token := flag.String("token", envOr("PULSAR_TOKEN", ""), "node Bearer token for push mode")
 	tokenFile := flag.String("token-file", envOr("PULSAR_TOKEN_FILE", ""), "file containing node Bearer token for push mode")
-	intervalSec := flag.Int("interval", envIntOr("PULSAR_INTERVAL", 1), "push interval in seconds (min 1)")
+	intervalSec := flag.Int("interval", envIntOr("PULSAR_INTERVAL", 15), "push interval in seconds (min 1)")
 	procDir := flag.String("proc", envOr("PULSAR_PROC", "/proc"), "procfs directory")
 	rootDir := flag.String("root", envOr("PULSAR_ROOT", "/"), "root filesystem directory for disk/os-release")
 	probesPath := flag.String("probes", envOr("PULSAR_PROBES", "/etc/pulsar-agent/probes.json"), "probe config JSON path")

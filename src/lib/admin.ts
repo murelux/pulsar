@@ -109,6 +109,7 @@ export type ProbeTargetConfig = {
 }
 
 export type ProbeConfig = {
+  report_interval_seconds: number
   interval_seconds: number
   timeout_ms: number
   regions: ProbeRegionConfig[]

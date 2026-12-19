@@ -175,6 +175,7 @@ assert.deepEqual(compiled, [
   { id: 3, name: "深圳 电信 TCP", type: "tcp", target: "sz-ct.example.com:443" },
 ])
 const sanitizedProbes = sanitizeProbeConfig({
+  report_interval_seconds: 0, // clamped to 1
   interval_seconds: 1, // clamped to 5
   timeout_ms: 50_000, // clamped to 10000
   regions: [
@@ -187,8 +188,13 @@ const sanitizedProbes = sanitizeProbeConfig({
   ],
 })
 assert.ok(sanitizedProbes)
+assert.equal(sanitizedProbes.report_interval_seconds, 1)
 assert.equal(sanitizedProbes.interval_seconds, 5)
 assert.equal(sanitizedProbes.timeout_ms, 10_000)
+const defaultProbes = sanitizeProbeConfig({ regions: [] })
+assert.ok(defaultProbes)
+assert.equal(defaultProbes.report_interval_seconds, 15)
+assert.equal(defaultProbes.interval_seconds, 60)
 assert.equal(sanitizedProbes.probes.length, 1)
 assert.equal(sanitizedProbes.probes[0].name, "上海 电信 TCP")
 assert.equal(probesVersion(sanitizedProbes).length, 8)

@@ -81,6 +81,7 @@ export type ProbeTargetConfig = {
 }
 
 export type ProbeConfig = {
+  report_interval_seconds: number
   interval_seconds: number
   timeout_ms: number
   regions: ProbeRegionConfig[]
@@ -136,8 +137,11 @@ export function compileProbeTargets(regions: ProbeRegionConfig[]): ProbeTargetCo
   return out
 }
 
-export function probesVersion(cfg: Pick<ProbeConfig, "interval_seconds" | "timeout_ms" | "probes">): string {
+export function probesVersion(
+  cfg: Pick<ProbeConfig, "report_interval_seconds" | "interval_seconds" | "timeout_ms" | "probes">,
+): string {
   const payload = JSON.stringify({
+    report_interval_seconds: cfg.report_interval_seconds,
     interval_seconds: cfg.interval_seconds,
     timeout_ms: cfg.timeout_ms,
     probes: cfg.probes,
@@ -160,7 +164,8 @@ export const DEFAULT_PROBE_REGIONS: ProbeRegionConfig[] = [
 ]
 
 export const DEFAULT_PROBE_CONFIG: ProbeConfig = {
-  interval_seconds: 30,
+  report_interval_seconds: 15,
+  interval_seconds: 60,
   timeout_ms: 2500,
   regions: DEFAULT_PROBE_REGIONS,
   probes: compileProbeTargets(DEFAULT_PROBE_REGIONS),
@@ -574,10 +579,14 @@ export type SettingsPatch = {
 export function sanitizeProbeConfig(input: unknown): ProbeConfig | undefined {
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined
   const raw = input as Record<string, unknown>
+  const reportInterval =
+    typeof raw.report_interval_seconds === "number" && Number.isFinite(raw.report_interval_seconds)
+      ? Math.min(300, Math.max(1, Math.floor(raw.report_interval_seconds)))
+      : 15
   const interval =
     typeof raw.interval_seconds === "number" && Number.isFinite(raw.interval_seconds)
       ? Math.min(300, Math.max(5, Math.floor(raw.interval_seconds)))
-      : 30
+      : 60
   const timeout =
     typeof raw.timeout_ms === "number" && Number.isFinite(raw.timeout_ms)
       ? Math.min(10_000, Math.max(200, Math.floor(raw.timeout_ms)))
@@ -600,6 +609,7 @@ export function sanitizeProbeConfig(input: unknown): ProbeConfig | undefined {
     })
   }
   return {
+    report_interval_seconds: reportInterval,
     interval_seconds: interval,
     timeout_ms: timeout,
     regions,

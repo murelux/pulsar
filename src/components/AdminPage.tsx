@@ -800,147 +800,159 @@ export function AdminPage() {
                 </div>
               </div>
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
-                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <label className={LABEL}>
-                    <span className="text-muted-foreground">站点名称</span>
-                    <input className={INPUT} value={settings.site_name} onChange={(e) => setSettings({ ...settings, site_name: e.target.value })} />
-                  </label>
-                  <label className={LABEL}>
-                    <span className="text-muted-foreground">默认场景</span>
-                    <select
-                      className={INPUT}
-                      value={settings.theme_config.scene}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          theme_config: { ...settings.theme_config, scene: e.target.value as AdminSettings["theme_config"]["scene"] },
-                        })
-                      }
-                    >
-                      <option value="wraith">幽灵</option>
-                      <option value="pond">锦鲤</option>
-                      <option value="bamboo">墨竹</option>
-                      <option value="plum">红梅</option>
-                      <option value="pine">苍松</option>
-                    </select>
-                  </label>
-                  <label className={LABEL}>
-                    <span className="text-muted-foreground">主要货币</span>
-                    <select
-                      className={INPUT}
-                      value={settings.theme_config.primary_currency}
-                      onChange={(e) => {
-                        const v = e.target.value
-                        const next = v === "USD" || v === "GBP" || v === "EUR" || v === "JPY" ? v : "CNY"
-                        setSettings({
-                          ...settings,
-                          theme_config: { ...settings.theme_config, primary_currency: next },
-                        })
-                      }}
-                    >
-                      <option value="CNY">CNY 人民币</option>
-                      <option value="USD">USD 美元</option>
-                      <option value="GBP">GBP 英镑</option>
-                      <option value="EUR">EUR 欧元</option>
-                      <option value="JPY">JPY 日元</option>
-                    </select>
-                  </label>
-                  <label className={LABEL}>
-                    <span className="text-muted-foreground">锦鲤数量</span>
-                    <select
-                      className={INPUT}
-                      value={settings.theme_config.pond_fish}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          theme_config: { ...settings.theme_config, pond_fish: e.target.value as "auto" | "few" | "many" },
-                        })
-                      }
-                    >
-                      <option value="auto">自动</option>
-                      <option value="few">稀疏</option>
-                      <option value="many">繁密</option>
-                    </select>
-                  </label>
-                  <label className={LABEL}>
-                    <span className="text-muted-foreground">竹影疏密</span>
-                    <select
-                      className={INPUT}
-                      value={settings.theme_config.bamboo_density}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          theme_config: { ...settings.theme_config, bamboo_density: e.target.value as "sparse" | "medium" | "lush" },
-                        })
-                      }
-                    >
-                      <option value="sparse">疏朗</option>
-                      <option value="medium">适中</option>
-                      <option value="lush">繁茂</option>
-                    </select>
-                  </label>
-                  <label className={LABEL}>
-                    <span className="text-muted-foreground">延迟色块范围</span>
-                    <select
-                      className={INPUT}
-                      value={settings.theme_config.ping_hours}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          theme_config: { ...settings.theme_config, ping_hours: e.target.value as "1" | "6" | "24" },
-                        })
-                      }
-                    >
-                      <option value="1">最近 1 小时</option>
-                      <option value="6">最近 6 小时</option>
-                      <option value="24">最近 24 小时</option>
-                    </select>
-                  </label>
-                  <label className={cn(LABEL, "sm:col-span-2 lg:col-span-3")}>
-                    <span className="text-muted-foreground">页首公告</span>
-                    <textarea
-                      className={cn(INPUT, "h-16 py-2")}
-                      value={settings.theme_config.notice}
-                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, notice: e.target.value } })}
-                    />
-                  </label>
-                  <label className={cn(LABEL, "sm:col-span-2 lg:col-span-3")}>
-                    <span className="text-muted-foreground">页脚文字</span>
-                    <input
-                      className={INPUT}
-                      value={settings.theme_config.footer}
-                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, footer: e.target.value } })}
-                    />
-                  </label>
-                </div>
-                <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1 text-xs">
-                  {(
-                    [
-                      ["pond", "启用背景场景"],
-                      ["pond_feed", "锦鲤点击投喂"],
-                      ["show_summary", "显示总览"],
-                      ["show_globe", "显示地区筛选"],
-                      ["show_toolbar", "显示搜索排序"],
-                      ["show_price", "显示价格"],
-                      ["show_cost", "显示支出统计"],
-                      ["live_rates", "启用实时汇率"],
-                      ["show_ping", "显示三网延迟"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className="flex min-h-8 items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={settings.theme_config[key]}
+                <div className="space-y-3">
+                  <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">站点与页面显示</p>
+                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <label className={LABEL}>
+                      <span className="text-muted-foreground">站点名称</span>
+                      <input className={INPUT} value={settings.site_name} onChange={(e) => setSettings({ ...settings, site_name: e.target.value })} />
+                    </label>
+                    <label className={LABEL}>
+                      <span className="text-muted-foreground">默认场景</span>
+                      <select
+                        className={INPUT}
+                        value={settings.theme_config.scene}
                         onChange={(e) =>
                           setSettings({
                             ...settings,
-                            theme_config: { ...settings.theme_config, [key]: e.target.checked },
+                            theme_config: { ...settings.theme_config, scene: e.target.value as AdminSettings["theme_config"]["scene"] },
                           })
                         }
-                      />
-                      <span>{label}</span>
+                      >
+                        <option value="wraith">幽灵</option>
+                        <option value="pond">锦鲤</option>
+                        <option value="bamboo">墨竹</option>
+                        <option value="plum">红梅</option>
+                        <option value="pine">苍松</option>
+                      </select>
                     </label>
-                  ))}
+                    <label className={LABEL}>
+                      <span className="text-muted-foreground">主要货币</span>
+                      <select
+                        className={INPUT}
+                        value={settings.theme_config.primary_currency}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          const next = v === "USD" || v === "GBP" || v === "EUR" || v === "JPY" ? v : "CNY"
+                          setSettings({
+                            ...settings,
+                            theme_config: { ...settings.theme_config, primary_currency: next },
+                          })
+                        }}
+                      >
+                        <option value="CNY">CNY 人民币</option>
+                        <option value="USD">USD 美元</option>
+                        <option value="GBP">GBP 英镑</option>
+                        <option value="EUR">EUR 欧元</option>
+                        <option value="JPY">JPY 日元</option>
+                      </select>
+                    </label>
+                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-3")}>
+                      <span className="text-muted-foreground">页首公告</span>
+                      <textarea
+                        className={cn(INPUT, "h-16 py-2")}
+                        value={settings.theme_config.notice}
+                        onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, notice: e.target.value } })}
+                      />
+                    </label>
+                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-3")}>
+                      <span className="text-muted-foreground">页脚文字</span>
+                      <input
+                        className={INPUT}
+                        value={settings.theme_config.footer}
+                        onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, footer: e.target.value } })}
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
+                    {(
+                      [
+                        ["show_summary", "显示总览"],
+                        ["show_globe", "显示地区筛选"],
+                        ["show_toolbar", "显示搜索排序"],
+                        ["show_price", "显示价格"],
+                        ["show_cost", "显示支出统计"],
+                        ["live_rates", "启用实时汇率"],
+                        ["show_ping", "显示三网延迟"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label key={key} className="flex min-h-8 items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={settings.theme_config[key]}
+                          onChange={(e) =>
+                            setSettings({
+                              ...settings,
+                              theme_config: { ...settings.theme_config, [key]: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t pt-4">
+                  <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">场景与外观</p>
+                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <label className={LABEL}>
+                      <span className="text-muted-foreground">锦鲤数量</span>
+                      <select
+                        className={INPUT}
+                        value={settings.theme_config.pond_fish}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            theme_config: { ...settings.theme_config, pond_fish: e.target.value as "auto" | "few" | "many" },
+                          })
+                        }
+                      >
+                        <option value="auto">自动</option>
+                        <option value="few">稀疏</option>
+                        <option value="many">繁密</option>
+                      </select>
+                    </label>
+                    <label className={LABEL}>
+                      <span className="text-muted-foreground">竹影疏密</span>
+                      <select
+                        className={INPUT}
+                        value={settings.theme_config.bamboo_density}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            theme_config: { ...settings.theme_config, bamboo_density: e.target.value as "sparse" | "medium" | "lush" },
+                          })
+                        }
+                      >
+                        <option value="sparse">疏朗</option>
+                        <option value="medium">适中</option>
+                        <option value="lush">繁茂</option>
+                      </select>
+                    </label>
+                    <div className="flex flex-wrap items-end gap-x-5 gap-y-2 text-xs">
+                      {(
+                        [
+                          ["pond", "启用背景场景"],
+                          ["pond_feed", "锦鲤点击投喂"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <label key={key} className="flex min-h-9 items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={settings.theme_config[key]}
+                            onChange={(e) =>
+                              setSettings({
+                                ...settings,
+                                theme_config: { ...settings.theme_config, [key]: e.target.checked },
+                              })
+                            }
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </Card>
             </section>
@@ -1046,6 +1058,25 @@ export function AdminPage() {
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <label className={LABEL}>
+                    <span className="text-muted-foreground">上报间隔（秒，1-300）</span>
+                    <input
+                      className={INPUT}
+                      type="number"
+                      min="1"
+                      max="300"
+                      value={settings.probe_config.report_interval_seconds}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          probe_config: {
+                            ...settings.probe_config,
+                            report_interval_seconds: Math.max(1, Math.min(300, Number(e.target.value) || 15)),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className={LABEL}>
                     <span className="text-muted-foreground">探测间隔（秒，5-300）</span>
                     <input
                       className={INPUT}
@@ -1058,14 +1089,14 @@ export function AdminPage() {
                           ...settings,
                           probe_config: {
                             ...settings.probe_config,
-                            interval_seconds: Math.max(5, Math.min(300, Number(e.target.value) || 30)),
+                            interval_seconds: Math.max(5, Math.min(300, Number(e.target.value) || 60)),
                           },
                         })
                       }
                     />
                   </label>
                   <label className={LABEL}>
-                    <span className="text-muted-foreground">超时（毫秒，200-10000）</span>
+                    <span className="text-muted-foreground">探测超时（毫秒，200-10000）</span>
                     <input
                       className={INPUT}
                       type="number"
@@ -1083,10 +1114,27 @@ export function AdminPage() {
                       }
                     />
                   </label>
-                  <p className="min-w-0 self-end text-xs break-words text-muted-foreground sm:col-span-2">
-                    仅 TCP 握手探测（采集器 v1.2.1+ 先解析 IPv4 再计时、连测 3 次取中位数并限 4 并发），留空自动跳过。
-                  </p>
+                  <label className={LABEL}>
+                    <span className="text-muted-foreground">首页色块时间范围</span>
+                    <select
+                      className={INPUT}
+                      value={settings.theme_config.ping_hours}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          theme_config: { ...settings.theme_config, ping_hours: e.target.value as "1" | "6" | "24" },
+                        })
+                      }
+                    >
+                      <option value="1">最近 1 小时</option>
+                      <option value="6">最近 6 小时</option>
+                      <option value="24">最近 24 小时</option>
+                    </select>
+                  </label>
                 </div>
+                <p className="min-w-0 text-xs break-words text-muted-foreground">
+                  仅 TCP 握手探测（采集器 v1.2.2+ 自动热更新上报与探测间隔；先解析 IPv4 并缓存 5 分钟，握手完成即停表、连测 3 次取中位数、限 4 并发，且仅在有新一轮探测结果时上报）。
+                </p>
 
                 {settings.probe_config.regions.length === 0 ? (
                   <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">

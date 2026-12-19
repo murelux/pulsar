@@ -531,24 +531,18 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
     })
   }, [protoPingSeries, hasCarrierToggle, hiddenCarriers, hasProtoToggle, effectiveProto])
   const rankedProbes = useMemo(() => {
-    const regionProtoCounts = new Map<string, number>()
-    for (const s of visiblePingSeries) {
-      const k = `${s.region}:${s.proto}`
-      regionProtoCounts.set(k, (regionProtoCounts.get(k) ?? 0) + 1)
-    }
     return visiblePingSeries
       .map((s) => {
         const last = s.points[s.points.length - 1]
         const latest: number | null | undefined = last ? last.latency : undefined
-        const dup = (regionProtoCounts.get(`${s.region}:${s.proto}`) ?? 0) > 1
         const regionLabel = s.region
-          ? dup && s.carrier !== "other"
-            ? `${s.region} · ${s.carrier}`
+          ? s.carrier !== "other"
+            ? `${s.region}${s.carrier}`
             : s.region
           : s.carrier !== "other"
             ? s.carrier
             : stripProbeProtocol(s.name)
-        const protoLabel = s.proto === "tcp" ? "TCP" : s.proto === "udp" ? "UDP" : "—"
+        const protoLabel = s.proto === "tcp" ? "TCP" : s.proto === "udp" ? "UDP" : ""
         return { id: s.id, name: s.name, regionLabel, protoLabel, latest }
       })
       .sort((a, b) => compareLatencyAsc(a.latest, b.latest) || a.id - b.id)
@@ -1144,7 +1138,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
                       <h3 className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">
                         ms 排序
                       </h3>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
                         {rankedProbes.map((item, idx) => {
                           const tone =
                             item.latest === undefined
@@ -1166,11 +1160,15 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
                             <div
                               key={item.id}
                               data-tip={item.name}
-                              className="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)_2.5rem_4.25rem] items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs"
+                              className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-1.5 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs"
                             >
                               <span className="tnum text-muted-foreground">{idx + 1}</span>
-                              <span className="truncate font-medium">{item.regionLabel}</span>
-                              <span className="text-center text-[11px] text-muted-foreground">{item.protoLabel}</span>
+                              <span className="truncate font-medium">
+                                {item.regionLabel}
+                                {hasProtoToggle && effectiveProto === "all" && item.protoLabel ? (
+                                  <span className="ml-1 text-[10px] font-normal text-muted-foreground">{item.protoLabel}</span>
+                                ) : null}
+                              </span>
                               <span className={`tnum text-right whitespace-nowrap ${tone}`}>{valueLabel}</span>
                             </div>
                           )

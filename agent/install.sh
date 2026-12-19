@@ -27,7 +27,7 @@ LISTEN="127.0.0.1:9100"
 MODE="auto"
 TOKEN="${PULSAR_TOKEN:-}"
 TOKEN_STDIN=0
-INTERVAL="1"
+INTERVAL="15"
 PUSH_URL=""
 UNINSTALL=0
 CONFIG_DIR="/etc/pulsar-agent"
@@ -68,7 +68,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --interval)
-      INTERVAL="${2:-1}"
+      INTERVAL="${2:-15}"
       shift 2
       ;;
     --uninstall)

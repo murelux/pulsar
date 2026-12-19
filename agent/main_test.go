@@ -191,4 +191,25 @@ func TestProbeTCPAndMedian(t *testing.T) {
 	if !ok || ms < 0 {
 		t.Fatalf("probeTCP got (%v, %v)", ms, ok)
 	}
+	c := newCollector(t.TempDir(), t.TempDir(), ProbeConfigFile{})
+	if c.getReportInterval() != 15*time.Second {
+		t.Fatalf("default reportInterval = %v, want 15s", c.getReportInterval())
+	}
+	cachedAddr, err := c.resolveCached(context.Background(), ln.Addr().String())
+	if err != nil || cachedAddr != ln.Addr().String() {
+		t.Fatalf("resolveCached got (%q, %v)", cachedAddr, err)
+	}
+	c.mu.Lock()
+	c.probes = []ProbeSample{{ID: 1, Name: "北京 电信 TCP", Type: "tcp", TS: 1, OK: true}}
+	c.probesSeq = 1
+	c.mu.Unlock()
+	s1, seq1 := c.snapshotForPush()
+	if len(s1.Probes) != 1 || seq1 != 1 {
+		t.Fatalf("first snapshotForPush expected 1 probe/seq 1, got %d/%d", len(s1.Probes), seq1)
+	}
+	c.markProbesSent(seq1)
+	s2, _ := c.snapshotForPush()
+	if len(s2.Probes) != 0 {
+		t.Fatalf("second snapshotForPush expected 0 probes after ack, got %d", len(s2.Probes))
+	}
 }
