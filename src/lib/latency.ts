@@ -71,3 +71,12 @@ export function pickProbes(probes: Record<string, string>, wanted: string): [num
 export function recent<T extends { ts: number }>(last: T | undefined, end: number, slot: number): T | undefined {
   return last && end - last.ts <= Math.max(300, 2 * slot) ? last : undefined
 }
+
+export type ProbeProtocol = "tcp" | "udp" | "other"
+
+/** Infers transport protocol from a probe's display name (e.g. "电信 TCP", "联通 UDP"). */
+export function probeProtocol(name: string): ProbeProtocol {
+  if (/udp/i.test(name)) return "udp"
+  if (/tcp/i.test(name)) return "tcp"
+  return "other"
+}

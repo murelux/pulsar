@@ -10,11 +10,13 @@ import {
   adminFetchSettings,
   adminRegenToken,
   adminResetDefaults,
+  adminSyncNodeProvider,
   adminUpdateNode,
   adminUpdateSettings,
   type AdminNode,
   type AdminSettings,
 } from "@/lib/admin"
+import { trafficBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 const INPUT =
@@ -23,6 +25,11 @@ const BTN =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors outline-none hover:bg-secondary focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
 const BTN_PRIMARY =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
+
+const PROVIDER_LABELS: Record<"" | "kiwivm", string> = {
+  "": "不启用",
+  kiwivm: "搬瓦工 (KiwiVM)",
+}
 
 type NodeDraft = {
   name: string
@@ -41,6 +48,35 @@ type NodeDraft = {
   traffic_mode: string
   traffic_reset_day: string
   vpc_binding: string
+  provider: "" | "kiwivm"
+  provider_veid: string
+  provider_api_key: string
+  clear_provider_api_key: boolean
+}
+
+function emptyDraft(sort: number): NodeDraft {
+  return {
+    name: "",
+    sort: String(sort),
+    public: true,
+    country: "",
+    group: "",
+    public_remark: "",
+    remark: "",
+    price: "0",
+    currency: "USD",
+    billing_cycle: "monthly",
+    expires_at: "",
+    traffic_base: "1024",
+    traffic_limit_gb: "0",
+    traffic_mode: "sum",
+    traffic_reset_day: "1",
+    vpc_binding: "",
+    provider: "",
+    provider_veid: "",
+    provider_api_key: "",
+    clear_provider_api_key: false,
+  }
 }
 
 function nodeToDraft(n: AdminNode): NodeDraft {
@@ -62,13 +98,17 @@ function nodeToDraft(n: AdminNode): NodeDraft {
     traffic_mode: n.traffic_mode || "sum",
     traffic_reset_day: String(n.traffic_reset_day || 1),
     vpc_binding: n.vpc_binding || "",
+    provider: n.provider || "",
+    provider_veid: n.provider_veid || "",
+    provider_api_key: "",
+    clear_provider_api_key: false,
   }
 }
 
 function draftToPayload(d: NodeDraft) {
   const base = d.traffic_base === "1000" ? 1000 : 1024
   const limitGb = Number(d.traffic_limit_gb)
-  return {
+  const payload: Record<string, unknown> = {
     name: d.name.trim() || "New Node",
     sort: Number(d.sort) || 0,
     public: d.public,
@@ -85,7 +125,29 @@ function draftToPayload(d: NodeDraft) {
     traffic_mode: d.traffic_mode,
     traffic_reset_day: Math.min(31, Math.max(1, Math.floor(Number(d.traffic_reset_day) || 1))),
     vpc_binding: d.vpc_binding,
+    provider: d.provider,
+    provider_veid: d.provider === "kiwivm" ? d.provider_veid.trim() : "",
   }
+  if (d.provider === "kiwivm") {
+    if (d.clear_provider_api_key) {
+      payload.clear_provider_api_key = true
+    } else if (d.provider_api_key.trim()) {
+      payload.provider_api_key = d.provider_api_key.trim()
+    }
+  }
+  return payload
+}
+
+function formatUnix(sec: number): string {
+  if (!sec || sec <= 0) return "—"
+  const d = new Date(sec * 1000)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+}
+
+function formatUnixDate(sec: number): string {
+  if (!sec || sec <= 0) return "—"
+  const d = new Date(sec * 1000)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`
 }
 
 export function AdminPage() {
@@ -94,7 +156,7 @@ export function AdminPage() {
   const [settings, setSettings] = useState<AdminSettings | null>(null)
   const [editingId, setEditingId] = useState<number | "new" | null>(null)
   const [draft, setDraft] = useState<NodeDraft | null>(null)
-  const [revealedToken, setRevealedToken] = useState<{ nodeName: string; token: string } | null>(null)
+  const [revealedToken, setRevealedToken] = useState<{ nodeId: number; nodeName: string; token: string } | null>(null)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
@@ -152,29 +214,22 @@ export function AdminPage() {
 
   const startNew = () => {
     setEditingId("new")
-    setDraft({
-      name: "",
-      sort: String(nodes.length + 1),
-      public: true,
-      country: "",
-      group: "",
-      public_remark: "",
-      remark: "",
-      price: "0",
-      currency: "USD",
-      billing_cycle: "monthly",
-      expires_at: "",
-      traffic_base: "1024",
-      traffic_limit_gb: "0",
-      traffic_mode: "sum",
-      traffic_reset_day: "1",
-      vpc_binding: "",
-    })
+    setDraft(emptyDraft(nodes.length + 1))
   }
 
   const startEdit = (n: AdminNode) => {
+    if (editingId === n.id) {
+      setEditingId(null)
+      setDraft(null)
+      return
+    }
     setEditingId(n.id)
     setDraft(nodeToDraft(n))
+  }
+
+  const cancelEdit = () => {
+    setEditingId(null)
+    setDraft(null)
   }
 
   const saveNode = async () => {
@@ -186,15 +241,33 @@ export function AdminPage() {
       if (editingId === "new") {
         const res = await adminCreateNode(payload)
         setNodes((cur) => [...cur, res.node].sort((a, b) => a.sort - b.sort || a.id - b.id))
-        setRevealedToken({ nodeName: res.node.name, token: res.token })
+        setRevealedToken({ nodeId: res.node.id, nodeName: res.node.name, token: res.token })
         flash(`已添加节点「${res.node.name}」`)
       } else if (typeof editingId === "number") {
         const updated = await adminUpdateNode(editingId, payload)
         setNodes((cur) => cur.map((n) => (n.id === updated.id ? updated : n)).sort((a, b) => a.sort - b.sort || a.id - b.id))
-        flash(`已保存「${updated.name}」`)
+        flash(`已保存「${updated.name}」${updated.provider_traffic?.error ? `（同步失败：${updated.provider_traffic.error}）` : ""}`)
       }
       setEditingId(null)
       setDraft(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const syncProvider = async (n: AdminNode) => {
+    setBusy(true)
+    setError("")
+    try {
+      const updated = await adminSyncNodeProvider(n.id)
+      setNodes((cur) => cur.map((x) => (x.id === updated.id ? updated : x)))
+      if (updated.provider_traffic?.error) {
+        setError(`「${n.name}」流量同步失败：${updated.provider_traffic.error}`)
+      } else {
+        flash(`已同步「${updated.name}」账单流量`)
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -213,6 +286,9 @@ export function AdminPage() {
         setEditingId(null)
         setDraft(null)
       }
+      if (revealedToken?.nodeId === n.id) {
+        setRevealedToken(null)
+      }
       flash(`已删除「${n.name}」`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -222,14 +298,14 @@ export function AdminPage() {
   }
 
   const rotateToken = async (n: AdminNode) => {
-    if (!confirm(`重新生成「${n.name}」的推送令牌后，旧令牌将立即失效，确定继续吗？`)) return
+    if (n.has_token && !confirm(`重新生成「${n.name}」的推送令牌后，旧令牌将立即失效，确定继续吗？`)) return
     setBusy(true)
     setError("")
     try {
       const res = await adminRegenToken(n.id)
       setNodes((cur) => cur.map((x) => (x.id === res.node.id ? res.node : x)))
-      setRevealedToken({ nodeName: res.node.name, token: res.token })
-      flash(`已重置「${res.node.name}」推送令牌`)
+      setRevealedToken({ nodeId: res.node.id, nodeName: res.node.name, token: res.token })
+      flash(`已${n.has_token ? "重置" : "生成"}「${res.node.name}」推送令牌`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -282,6 +358,270 @@ export function AdminPage() {
     ? `curl -fsSL ${origin}/install.sh -o /tmp/pulsar-install.sh && printf '%s' '${revealedToken.token}' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh`
     : ""
 
+  const renderTokenBanner = (inline = false) =>
+    revealedToken ? (
+      <div className={cn("flex flex-col gap-2.5 rounded-lg border border-marker/50 bg-background/60 p-3", inline ? "" : "bg-card p-4")}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">「{revealedToken.nodeName}」推送安装命令（仅显示一次）</h3>
+          <button type="button" className={BTN} onClick={() => setRevealedToken(null)}>
+            关闭
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          服务器仅保存 SHA-256 哈希，关闭后无法再次查看明文令牌。请在目标服务器执行以下命令安装（每秒实时上报，支持 Docker 优先与 systemd 回退）：
+        </p>
+        <pre className="overflow-x-auto rounded-lg border bg-background/80 p-3 font-mono text-xs">{installCmd}</pre>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={BTN_PRIMARY} onClick={() => void copyText(installCmd)}>
+            复制安装命令
+          </button>
+          <button type="button" className={BTN} onClick={() => void copyText(revealedToken.token)}>
+            仅复制令牌
+          </button>
+        </div>
+      </div>
+    ) : null
+
+  const renderNodeFields = (node: AdminNode | null) => {
+    if (!draft) return null
+    const base = draft.traffic_base === "1000" ? 1000 : 1024
+    const pt = node?.provider_traffic
+    const hasSavedKey = Boolean(node?.has_provider_api_key) && !draft.clear_provider_api_key
+    const providerDirty =
+      Boolean(node) &&
+      (draft.provider !== (node?.provider || "") ||
+        draft.provider_veid.trim() !== (node?.provider_veid || "") ||
+        draft.provider_api_key.trim().length > 0 ||
+        draft.clear_provider_api_key)
+    const canManualSync =
+      Boolean(node) &&
+      node?.provider === "kiwivm" &&
+      Boolean(node.provider_veid) &&
+      Boolean(node.has_provider_api_key)
+
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">名称</span>
+            <input className={INPUT} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="例如 Tokyo-1" />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">国家代码（ISO-2）</span>
+            <input className={INPUT} value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} placeholder="JP / US / DE" maxLength={2} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">分组</span>
+            <input className={INPUT} value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="亚太 / 欧洲" />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">排序</span>
+            <input className={INPUT} type="number" value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">价格</span>
+            <input className={INPUT} type="number" step="0.01" min="0" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">币种</span>
+            <input className={INPUT} value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value })} maxLength={3} placeholder="USD / CNY" />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">计费周期</span>
+            <select className={INPUT} value={draft.billing_cycle} onChange={(e) => setDraft({ ...draft, billing_cycle: e.target.value })}>
+              <option value="monthly">月付</option>
+              <option value="quarterly">季付</option>
+              <option value="semiannual">半年付</option>
+              <option value="yearly">年付</option>
+              <option value="biennial">两年付</option>
+              <option value="triennial">三年付</option>
+              <option value="once">一次性</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">到期日期</span>
+            <input className={INPUT} type="date" value={draft.expires_at} onChange={(e) => setDraft({ ...draft, expires_at: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">
+              月流量限额（GB，0 不限）{draft.provider === "kiwivm" ? " · API 覆盖" : ""}
+            </span>
+            <input className={INPUT} type="number" min="0" step="any" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">流量统计方式</span>
+            <select className={INPUT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
+              <option value="sum">双向合计</option>
+              <option value="max">取大值</option>
+              <option value="up">仅上行</option>
+              <option value="down">仅下行</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">单位进制</span>
+            <select className={INPUT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
+              <option value="1024">1024 (GiB)</option>
+              <option value="1000">1000 (GB)</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">
+              重置日（1-31）{draft.provider === "kiwivm" ? " · API 覆盖" : ""}
+            </span>
+            <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs sm:col-span-2">
+            <span className="text-muted-foreground">公开备注</span>
+            <input className={INPUT} value={draft.public_remark} onChange={(e) => setDraft({ ...draft, public_remark: e.target.value })} />
+          </label>
+          <label className="space-y-1 text-xs sm:col-span-2">
+            <span className="text-muted-foreground">私有备注（仅后台可见）</span>
+            <input className={INPUT} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} />
+          </label>
+          {settings && settings.vpc_bindings.length > 0 && (
+            <label className="space-y-1 text-xs sm:col-span-2">
+              <span className="text-muted-foreground">可选 VPC 拉取绑定</span>
+              <select className={INPUT} value={draft.vpc_binding} onChange={(e) => setDraft({ ...draft, vpc_binding: e.target.value })}>
+                <option value="">不使用（仅推送模式）</option>
+                {settings.vpc_bindings.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="flex items-center gap-2 pt-4 text-xs">
+            <input type="checkbox" checked={draft.public} onChange={(e) => setDraft({ ...draft, public: e.target.checked })} />
+            <span>公开显示在状态页</span>
+          </label>
+        </div>
+
+        <div className="space-y-3 border-t border-dashed pt-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1 text-xs">
+              <span className="text-muted-foreground">服务商（流量同步）</span>
+              <select
+                className={INPUT}
+                value={draft.provider}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    provider: e.target.value === "kiwivm" ? "kiwivm" : "",
+                    clear_provider_api_key: false,
+                  })
+                }
+              >
+                <option value="">不启用（仅采集器统计）</option>
+                <option value="kiwivm">搬瓦工 (KiwiVM)</option>
+              </select>
+            </label>
+            {draft.provider === "kiwivm" && (
+              <>
+                <label className="space-y-1 text-xs">
+                  <span className="text-muted-foreground">VEID</span>
+                  <input
+                    className={INPUT}
+                    value={draft.provider_veid}
+                    onChange={(e) => setDraft({ ...draft, provider_veid: e.target.value })}
+                    placeholder="例如 1990836"
+                    autoComplete="off"
+                  />
+                </label>
+                <label className="space-y-1 text-xs sm:col-span-2">
+                  <span className="text-muted-foreground">API Key（仅保存在服务端）</span>
+                  <div className="flex gap-2">
+                    <input
+                      className={INPUT}
+                      type="password"
+                      value={draft.provider_api_key}
+                      disabled={draft.clear_provider_api_key}
+                      onChange={(e) => setDraft({ ...draft, provider_api_key: e.target.value })}
+                      placeholder={
+                        draft.clear_provider_api_key
+                          ? "保存后将清除已存 Key"
+                          : hasSavedKey
+                            ? "已保存（留空保持不变）"
+                            : "在 KiwiVM Extras → API 查看"
+                      }
+                      autoComplete="new-password"
+                    />
+                    {Boolean(node?.has_provider_api_key) && (
+                      <button
+                        type="button"
+                        className={cn(BTN, "shrink-0")}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            provider_api_key: "",
+                            clear_provider_api_key: !draft.clear_provider_api_key,
+                          })
+                        }
+                      >
+                        {draft.clear_provider_api_key ? "撤销清除" : "清除"}
+                      </button>
+                    )}
+                  </div>
+                </label>
+              </>
+            )}
+          </div>
+          {draft.provider === "kiwivm" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <div className="min-w-0 space-y-0.5">
+                <p>通过服务端 POST getServiceInfo 每 10 分钟同步一次，自动乘以计费倍率。</p>
+                {pt && pt.synced_at > 0 && (
+                  <p className="tnum text-foreground/80">
+                    已同步：{trafficBytes(pt.used, base)} / {trafficBytes(pt.limit, base)}
+                    {pt.multiplier !== 1 ? ` · 倍率 ${pt.multiplier}x` : ""}
+                    {pt.next_reset > 0 ? ` · 下次重置 ${formatUnixDate(pt.next_reset)}` : ""}
+                    {` · 更新于 ${formatUnix(pt.synced_at)}`}
+                  </p>
+                )}
+                {pt?.error && <p className="text-hot">同步错误：{pt.error}</p>}
+              </div>
+              {node && canManualSync && (
+                <button
+                  type="button"
+                  className={BTN}
+                  onClick={() => void syncProvider(node)}
+                  disabled={busy || providerDirty}
+                  title={providerDirty ? "凭据已修改，请先保存节点后再同步" : undefined}
+                >
+                  {providerDirty ? "请先保存" : "立即同步"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {node && (
+          <div className="space-y-3 border-t border-dashed pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                推送令牌：{node.has_token ? "已配置（服务端仅存 SHA-256 哈希）" : "尚未生成"}
+              </p>
+              <button type="button" className={BTN} onClick={() => void rotateToken(node)} disabled={busy}>
+                {node.has_token ? "重置令牌" : "生成令牌"}
+              </button>
+            </div>
+            {revealedToken?.nodeId === node.id && renderTokenBanner(true)}
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 border-t pt-3">
+          <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
+            取消
+          </button>
+          <button type="button" className={BTN_PRIMARY} onClick={() => void saveNode()} disabled={busy}>
+            保存节点
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const topBannerVisible =
+    revealedToken !== null && !(typeof editingId === "number" && revealedToken.nodeId === editingId)
+
   return (
     <div className="mx-auto flex min-h-svh w-full max-w-[1120px] flex-col gap-6 px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center gap-3 border-b pb-4">
@@ -307,28 +647,7 @@ export function AdminPage() {
         </div>
       )}
 
-      {revealedToken && (
-        <Card className="flex-col gap-3 border-marker/50 bg-card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">「{revealedToken.nodeName}」推送安装命令（仅显示一次）</h2>
-            <button type="button" className={BTN} onClick={() => setRevealedToken(null)}>
-              关闭
-            </button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            服务器仅保存 SHA-256 哈希，关闭后无法再次查看明文令牌。请在目标服务器执行以下命令安装（每秒实时上报，支持 Docker 优先与 systemd 回退）：
-          </p>
-          <pre className="overflow-x-auto rounded-lg border bg-background/80 p-3 font-mono text-xs">{installCmd}</pre>
-          <div className="flex gap-2">
-            <button type="button" className={BTN_PRIMARY} onClick={() => void copyText(installCmd)}>
-              复制安装命令
-            </button>
-            <button type="button" className={BTN} onClick={() => void copyText(revealedToken.token)}>
-              仅复制令牌
-            </button>
-          </div>
-        </Card>
-      )}
+      {topBannerVisible && renderTokenBanner(false)}
 
       {loading ? (
         <p className="py-12 text-center text-sm text-muted-foreground">加载中…</p>
@@ -342,115 +661,15 @@ export function AdminPage() {
               </button>
             </div>
 
-            {draft && (
+            {editingId === "new" && draft && (
               <Card className="flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">{editingId === "new" ? "新增节点" : `编辑节点 #${editingId}`}</h3>
-                  <button
-                    type="button"
-                    className={BTN}
-                    onClick={() => {
-                      setEditingId(null)
-                      setDraft(null)
-                    }}
-                  >
+                  <h3 className="text-sm font-semibold">新增节点</h3>
+                  <button type="button" className={BTN} onClick={cancelEdit}>
                     取消
                   </button>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">名称</span>
-                    <input className={INPUT} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="例如 Tokyo-1" />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">国家代码（ISO-2）</span>
-                    <input className={INPUT} value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} placeholder="JP / US / DE" maxLength={2} />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">分组</span>
-                    <input className={INPUT} value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="亚太 / 欧洲" />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">排序</span>
-                    <input className={INPUT} type="number" value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: e.target.value })} />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">价格</span>
-                    <input className={INPUT} type="number" step="0.01" min="0" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">币种</span>
-                    <input className={INPUT} value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value })} maxLength={3} placeholder="USD / CNY" />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">计费周期</span>
-                    <select className={INPUT} value={draft.billing_cycle} onChange={(e) => setDraft({ ...draft, billing_cycle: e.target.value })}>
-                      <option value="monthly">月付</option>
-                      <option value="quarterly">季付</option>
-                      <option value="semiannual">半年付</option>
-                      <option value="yearly">年付</option>
-                      <option value="biennial">两年付</option>
-                      <option value="triennial">三年付</option>
-                      <option value="once">一次性</option>
-                    </select>
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">到期日期</span>
-                    <input className={INPUT} type="date" value={draft.expires_at} onChange={(e) => setDraft({ ...draft, expires_at: e.target.value })} />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">月流量限额（GB，0 不限）</span>
-                    <input className={INPUT} type="number" min="0" step="1" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">流量统计方式</span>
-                    <select className={INPUT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
-                      <option value="sum">双向合计</option>
-                      <option value="max">取大值</option>
-                      <option value="up">仅上行</option>
-                      <option value="down">仅下行</option>
-                    </select>
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">单位进制</span>
-                    <select className={INPUT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
-                      <option value="1024">1024 (GiB)</option>
-                      <option value="1000">1000 (GB)</option>
-                    </select>
-                  </label>
-                  <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">重置日（1-31）</span>
-                    <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
-                  </label>
-                  <label className="space-y-1 text-xs sm:col-span-2">
-                    <span className="text-muted-foreground">公开备注</span>
-                    <input className={INPUT} value={draft.public_remark} onChange={(e) => setDraft({ ...draft, public_remark: e.target.value })} />
-                  </label>
-                  <label className="space-y-1 text-xs sm:col-span-2">
-                    <span className="text-muted-foreground">私有备注（仅后台可见）</span>
-                    <input className={INPUT} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} />
-                  </label>
-                  {settings && settings.vpc_bindings.length > 0 && (
-                    <label className="space-y-1 text-xs sm:col-span-2">
-                      <span className="text-muted-foreground">可选 VPC 拉取绑定</span>
-                      <select className={INPUT} value={draft.vpc_binding} onChange={(e) => setDraft({ ...draft, vpc_binding: e.target.value })}>
-                        <option value="">不使用（仅推送模式）</option>
-                        {settings.vpc_bindings.map((b) => (
-                          <option key={b} value={b}>{b}</option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  <label className="flex items-center gap-2 pt-4 text-xs">
-                    <input type="checkbox" checked={draft.public} onChange={(e) => setDraft({ ...draft, public: e.target.checked })} />
-                    <span>公开显示在状态页</span>
-                  </label>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button type="button" className={BTN_PRIMARY} onClick={() => void saveNode()} disabled={busy}>
-                    保存节点
-                  </button>
-                </div>
+                {renderNodeFields(null)}
               </Card>
             )}
 
@@ -460,36 +679,45 @@ export function AdminPage() {
                   暂无节点。点击右上角「新增节点」生成专属安装命令。
                 </Card>
               ) : (
-                nodes.map((n) => (
-                  <Card key={n.id} className="flex-wrap items-center justify-between gap-3 bg-card p-4">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className={cn("size-2 rounded-full", n.online ? "bg-online" : "bg-offline")} />
-                        <span className="font-medium">{n.name}</span>
-                        {n.country && <span className="text-xs text-muted-foreground">{n.country}</span>}
-                        {n.group && <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px]">{n.group}</span>}
-                        {!n.public && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">隐藏</span>}
-                        {n.vpc_binding && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">{n.vpc_binding}</span>}
+                nodes.map((n) => {
+                  const isEditing = editingId === n.id && draft !== null
+                  return (
+                    <Card key={n.id} className="flex-col gap-4 bg-card p-4 sm:p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={cn("size-2 rounded-full", n.online ? "bg-online" : "bg-offline")} />
+                            <span className="font-medium">{n.name}</span>
+                            {n.country && <span className="text-xs text-muted-foreground">{n.country}</span>}
+                            {n.group && <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px]">{n.group}</span>}
+                            {n.provider && (
+                              <span className="rounded border border-border/80 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                {PROVIDER_LABELS[n.provider] ?? n.provider}
+                              </span>
+                            )}
+                            {!n.public && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">隐藏</span>}
+                            {n.vpc_binding && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">{n.vpc_binding}</span>}
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            #{n.id} · {n.price > 0 ? `${n.price} ${n.currency}/${n.billing_cycle}` : "未填价格"}
+                            {n.expires_at ? ` · 到期 ${n.expires_at}` : ""}
+                            {n.has_token ? " · 已配置推送令牌" : ""}
+                            {n.provider_traffic?.error ? " · 流量同步失败" : ""}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" className={BTN} onClick={() => startEdit(n)} disabled={busy}>
+                            {isEditing ? "收起" : "编辑"}
+                          </button>
+                          <button type="button" className={cn(BTN, "text-hot hover:border-hot/40")} onClick={() => void removeNode(n)} disabled={busy}>
+                            删除
+                          </button>
+                        </div>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        #{n.id} · {n.price > 0 ? `${n.price} ${n.currency}/${n.billing_cycle}` : "未填价格"}
-                        {n.expires_at ? ` · 到期 ${n.expires_at}` : ""}
-                        {n.has_token ? " · 已配置推送令牌" : ""}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" className={BTN} onClick={() => startEdit(n)} disabled={busy}>
-                        编辑
-                      </button>
-                      <button type="button" className={BTN} onClick={() => void rotateToken(n)} disabled={busy}>
-                        {n.has_token ? "重置令牌" : "生成令牌"}
-                      </button>
-                      <button type="button" className={cn(BTN, "text-hot hover:border-hot/40")} onClick={() => void removeNode(n)} disabled={busy}>
-                        删除
-                      </button>
-                    </div>
-                  </Card>
-                ))
+                      {isEditing && <div className="border-t pt-4">{renderNodeFields(n)}</div>}
+                    </Card>
+                  )
+                })
               )}
             </div>
           </section>

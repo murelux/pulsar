@@ -1,5 +1,5 @@
 // The latency strip's colour and depth, and which probes it shows (latency.ts). Run with `npm test`.
-import { blockTier, pickProbes, recent } from "./latency.ts"
+import { blockTier, pickProbes, probeProtocol, recent } from "./latency.ts"
 
 let failed = 0
 function eq(got: unknown, want: unknown, what: string) {
@@ -48,6 +48,10 @@ eq(recent({ ts: end - 120 }, end, 120)?.ts, end - 120, "两分钟前的读数算
 eq(recent({ ts: end - 3000 }, end, 120), undefined, "离线 50 分钟不算当前")
 eq(recent({ ts: end - 3000 }, end, 2880)?.ts, end - 3000, "一天的窗口里 50 分钟前仍算当前")
 eq(recent(undefined, end, 120), undefined, "没有样本")
+
+eq(probeProtocol("电信 TCP"), "tcp", "识别 TCP 探测")
+eq(probeProtocol("联通UDP"), "udp", "识别紧贴中文的 UDP 探测")
+eq(probeProtocol("香港 ICMP"), "other", "未标注协议归为 other")
 
 if (failed) {
   console.error(`

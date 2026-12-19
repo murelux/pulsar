@@ -229,6 +229,13 @@ export default {
         return json(res)
       }
 
+      const syncMatch = pathname.match(/^\/api\/admin\/nodes\/(\d+)\/sync$/)
+      if (syncMatch && method === "POST") {
+        const res = await hub.syncNodeProvider(Number(syncMatch[1]), true)
+        if (!res) return plain(404, "节点不存在")
+        return json(res)
+      }
+
       const nodeMatch = pathname.match(/^\/api\/admin\/nodes\/(\d+)$/)
       if (nodeMatch) {
         const nodeId = Number(nodeMatch[1])
@@ -300,22 +307,31 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const hub = getHub(env)
     ctx.waitUntil(
-      getHub(env)
-        .pollAll(true)
-        .then((res) => {
+      Promise.allSettled([
+        hub.pollAll(true).then((res) => {
           if (res.ok > 0 || res.failed > 0) {
             console.log(JSON.stringify({ message: "scheduled pull complete", ...res }))
           }
-        })
-        .catch((err) =>
-          console.error(
-            JSON.stringify({
-              message: "scheduled pull failed",
-              error: err instanceof Error ? err.message : String(err),
-            }),
-          ),
-        ),
+        }),
+        hub.syncAllProviders(false).then((res) => {
+          if (res.synced > 0 || res.failed > 0) {
+            console.log(JSON.stringify({ message: "scheduled provider sync complete", ...res }))
+          }
+        }),
+      ]).then((results) => {
+        for (const r of results) {
+          if (r.status === "rejected") {
+            console.error(
+              JSON.stringify({
+                message: "scheduled task failed",
+                error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+              }),
+            )
+          }
+        }
+      }),
     )
   },
 } satisfies ExportedHandler<WorkerEnv>

@@ -1,4 +1,5 @@
 import type { ComputedMetrics, CounterState } from "./collector.ts"
+import type { ProviderTraffic, ProviderType } from "./provider.ts"
 
 export const OFFLINE_AFTER_SECONDS = 180
 export const MINUTE_RETENTION_SECONDS = 7 * 86_400
@@ -24,6 +25,10 @@ export type NodeRecord = {
   traffic_reset_day: number
   vpc_binding?: string
   token_hash?: string
+  provider?: ProviderType
+  provider_veid?: string
+  provider_api_key?: string
+  provider_traffic?: ProviderTraffic | null
   os: string
   kernel: string
   arch: string
@@ -195,6 +200,17 @@ export function slugifyNodeName(name: string, fallbackId: number): string {
   return clean || `node-${fallbackId}`
 }
 
+export function formatMonthStart(monthKey: string | undefined, resetDay: number): string {
+  if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return ""
+  const [yStr, mStr] = monthKey.split("-")
+  const y = Number(yStr)
+  const m = Number(mStr)
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return ""
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  const day = Math.min(daysInMonth, Math.max(1, Math.floor(resetDay || 1)))
+  return `${monthKey}-${String(day).padStart(2, "0")}`
+}
+
 /** Projects an internal node record into the payload shape expected by the Pulsar frontend. */
 export function serializeNode(node: NodeRecord, admin: boolean, nowSec = Math.floor(Date.now() / 1000)) {
   const online = node.last_seen > 0 && nowSec - node.last_seen <= OFFLINE_AFTER_SECONDS
@@ -202,6 +218,19 @@ export function serializeNode(node: NodeRecord, admin: boolean, nowSec = Math.fl
   const m = node.metrics
   const monthRx = m?.month_rx ?? node.counters?.month_rx ?? 0
   const monthTx = m?.month_tx ?? node.counters?.month_tx ?? 0
+  const providerTraffic =
+    node.provider === "kiwivm" && node.provider_traffic && node.provider_traffic.synced_at > 0
+      ? node.provider_traffic
+      : null
+  const monthUsed = providerTraffic
+    ? providerTraffic.used
+    : computeMonthUsed(node.traffic_mode, monthRx, monthTx)
+  const trafficLimit = providerTraffic && providerTraffic.limit > 0
+    ? providerTraffic.limit
+    : node.traffic_limit
+  const trafficResetDay = providerTraffic && providerTraffic.next_reset > 0
+    ? new Date(providerTraffic.next_reset * 1000).getUTCDate()
+    : node.traffic_reset_day
   const base = {
     id: node.id,
     name: node.name,
@@ -251,26 +280,33 @@ export function serializeNode(node: NodeRecord, admin: boolean, nowSec = Math.fl
     expires_at: node.expires_at,
     expires_in: computeDaysUntil(node.expires_at, nowSec * 1000),
     traffic_base: node.traffic_base,
-    traffic_limit: node.traffic_limit,
+    traffic_limit: trafficLimit,
     traffic_mode: node.traffic_mode,
-    traffic_reset_day: node.traffic_reset_day,
+    traffic_reset_day: trafficResetDay,
     total_rx: m?.total_rx ?? node.counters?.total_rx ?? 0,
     total_tx: m?.total_tx ?? node.counters?.total_tx ?? 0,
     month_rx: monthRx,
     month_tx: monthTx,
-    month_used: computeMonthUsed(node.traffic_mode, monthRx, monthTx),
-    month_start: node.counters?.month_key ? `${node.counters.month_key}-01` : "",
+    month_used: monthUsed,
+    month_start: formatMonthStart(node.counters?.month_key, node.traffic_reset_day),
     day_rx: m?.day_rx ?? node.counters?.day_rx ?? 0,
     day_tx: m?.day_tx ?? node.counters?.day_tx ?? 0,
   }
   if (!admin) return base
   return {
     ...base,
+    // Keep manual fallback quota/reset day intact when editing in /admin.
+    traffic_limit: node.traffic_limit,
+    traffic_reset_day: node.traffic_reset_day,
     slug: node.slug,
     hostname: node.hostname,
     remark: node.remark,
     has_token: Boolean(node.token_hash),
     vpc_binding: node.vpc_binding ?? "",
+    provider: node.provider ?? "",
+    provider_veid: node.provider_veid ?? "",
+    has_provider_api_key: Boolean(node.provider_api_key),
+    provider_traffic: node.provider_traffic ?? null,
   }
 }
 
@@ -379,8 +415,13 @@ export type NodePatch = Partial<
     | "traffic_mode"
     | "traffic_reset_day"
     | "vpc_binding"
+    | "provider"
+    | "provider_veid"
+    | "provider_api_key"
   >
->
+> & {
+  clear_provider_api_key?: boolean
+}
 
 export function sanitizeNodePatch(input: Record<string, unknown>): NodePatch {
   const out: NodePatch = {}
@@ -413,6 +454,20 @@ export function sanitizeNodePatch(input: Record<string, unknown>): NodePatch {
   if (typeof input.vpc_binding === "string") {
     const clean = input.vpc_binding.trim()
     if (clean === "" || /^NODE_[A-Z0-9_]{1,40}$/.test(clean)) out.vpc_binding = clean
+  }
+  if (input.provider === "" || input.provider === "kiwivm") {
+    out.provider = input.provider
+  }
+  if (typeof input.provider_veid === "string") {
+    const clean = input.provider_veid.trim()
+    if (clean === "" || /^[A-Za-z0-9_-]{1,32}$/.test(clean)) out.provider_veid = clean
+  }
+  if (typeof input.provider_api_key === "string") {
+    const clean = input.provider_api_key.trim()
+    if (clean.length > 0 && clean.length <= 128) out.provider_api_key = clean
+  }
+  if (input.clear_provider_api_key === true) {
+    out.clear_provider_api_key = true
   }
   return out
 }

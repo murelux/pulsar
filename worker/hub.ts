@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { computeMetrics, pullNode, type AgentProbeSample, type AgentSnapshot, type FetcherLike } from "./collector.ts"
+import { fetchKiwiVmServiceInfo, isProviderSyncDue } from "./provider.ts"
 import {
   bucketMetrics,
   bucketPings,
@@ -78,6 +79,8 @@ export class PulsarHub extends DurableObject<Env> {
   private liveNodes = new Map<number, NodeRecord>()
   private lastHistorySec = new Map<number, number>()
   private lastReportMs = new Map<number, number>()
+  private lastProviderSyncSec = new Map<number, number>()
+  private syncingProviders = new Set<number>()
   private lastPullFailedAll = false
   private settingsCache: SiteSettings | null = null
 
@@ -359,7 +362,7 @@ export class PulsarHub extends DurableObject<Env> {
   private applySnapshot(node: NodeRecord, snap: AgentSnapshot, persistHistory: boolean) {
     const prevMetrics = node.metrics
     const prevTs = node.counters?.ts ?? 0
-    const { metrics, next } = computeMetrics(snap, node.counters)
+    const { metrics, next } = computeMetrics(snap, node.counters, node.traffic_reset_day)
     // Preserve previous live rates if two polls land within the same second.
     if (prevMetrics && snap.ts <= prevTs) {
       metrics.cpu = prevMetrics.cpu
@@ -600,21 +603,143 @@ export class PulsarHub extends DurableObject<Env> {
       metrics: null,
     }
     this.saveNode(node)
-    this.broadcast()
-    return { node: serializeNode(node, true), token }
+    if (node.provider === "kiwivm" && node.provider_veid && node.provider_api_key) {
+      await this.syncNodeProvider(node.id, true)
+    } else {
+      this.broadcast()
+    }
+    return { node: serializeNode(this.liveNodes.get(node.id) ?? node, true), token }
   }
 
   async updateNode(nodeId: number, input: Record<string, unknown>) {
     const existing = this.liveNodes.get(nodeId)
     if (!existing) return null
-    const patch: NodePatch = sanitizeNodePatch(input)
+    const rawPatch: NodePatch = sanitizeNodePatch(input)
+    const { clear_provider_api_key: clearKey, ...patch } = rawPatch
+    const nextProvider = patch.provider !== undefined ? patch.provider : existing.provider ?? ""
+    const nextVeid = patch.provider_veid !== undefined ? patch.provider_veid : existing.provider_veid ?? ""
+    const nextApiKey = clearKey
+      ? ""
+      : patch.provider_api_key !== undefined
+        ? patch.provider_api_key
+        : existing.provider_api_key ?? ""
+    const credsChanged =
+      nextProvider !== (existing.provider ?? "") ||
+      nextVeid !== (existing.provider_veid ?? "") ||
+      nextApiKey !== (existing.provider_api_key ?? "")
+
     const updated: NodeRecord = {
       ...existing,
       ...patch,
+      provider: nextProvider,
+      provider_veid: nextProvider ? nextVeid : "",
+      provider_api_key: nextProvider ? nextApiKey : "",
+      provider_traffic: nextProvider
+        ? credsChanged
+          ? null
+          : existing.provider_traffic ?? null
+        : null,
+    }
+    if (!nextProvider || credsChanged) {
+      this.lastProviderSyncSec.delete(nodeId)
     }
     this.saveNode(updated)
-    this.broadcast()
-    return serializeNode(updated, true)
+    if (
+      updated.provider === "kiwivm" &&
+      updated.provider_veid &&
+      updated.provider_api_key &&
+      (credsChanged || !updated.provider_traffic?.synced_at)
+    ) {
+      await this.syncNodeProvider(nodeId, true)
+    } else {
+      this.broadcast()
+    }
+    return serializeNode(this.liveNodes.get(nodeId) ?? updated, true)
+  }
+
+  async syncNodeProvider(nodeId: number, force = false) {
+    const node = this.liveNodes.get(nodeId)
+    if (!node) return null
+    if (node.provider !== "kiwivm") {
+      return serializeNode(node, true)
+    }
+    if (this.syncingProviders.has(nodeId)) {
+      return serializeNode(node, true)
+    }
+    const veid = node.provider_veid?.trim() ?? ""
+    const apiKey = node.provider_api_key?.trim() ?? ""
+    const nowSec = Math.floor(Date.now() / 1000)
+    if (!veid || !apiKey) {
+      node.provider_traffic = {
+        used: node.provider_traffic?.used ?? 0,
+        limit: node.provider_traffic?.limit ?? 0,
+        multiplier: node.provider_traffic?.multiplier ?? 1,
+        next_reset: node.provider_traffic?.next_reset ?? 0,
+        synced_at: node.provider_traffic?.synced_at ?? 0,
+        last_attempt_at: nowSec,
+        error: "请填写 VEID 与 API Key",
+      }
+      this.saveNode(node)
+      return serializeNode(node, true)
+    }
+    const memLastAttempt = this.lastProviderSyncSec.get(nodeId) ?? 0
+    if (!isProviderSyncDue(node.provider_traffic, memLastAttempt, nowSec, force)) {
+      return serializeNode(node, true)
+    }
+    this.lastProviderSyncSec.set(nodeId, nowSec)
+    this.syncingProviders.add(nodeId)
+    let res: Awaited<ReturnType<typeof fetchKiwiVmServiceInfo>>
+    try {
+      res = await fetchKiwiVmServiceInfo(veid, apiKey, fetch, 8000, nowSec)
+    } finally {
+      this.syncingProviders.delete(nodeId)
+    }
+    // Re-read after await so concurrent delete/update/report/token changes are never clobbered.
+    const latest = this.liveNodes.get(nodeId)
+    if (!latest) return null
+    if (
+      latest.provider !== "kiwivm" ||
+      (latest.provider_veid?.trim() ?? "") !== veid ||
+      (latest.provider_api_key?.trim() ?? "") !== apiKey
+    ) {
+      return serializeNode(latest, true)
+    }
+    if (res.ok) {
+      latest.provider_traffic = { ...res.traffic, last_attempt_at: nowSec }
+      this.saveNode(latest)
+      this.broadcast()
+    } else {
+      latest.provider_traffic = {
+        used: latest.provider_traffic?.used ?? 0,
+        limit: latest.provider_traffic?.limit ?? 0,
+        multiplier: latest.provider_traffic?.multiplier ?? 1,
+        next_reset: latest.provider_traffic?.next_reset ?? 0,
+        synced_at: latest.provider_traffic?.synced_at ?? 0,
+        last_attempt_at: nowSec,
+        error: res.error,
+      }
+      this.saveNode(latest)
+      console.error(JSON.stringify({ message: "provider sync failed", node: latest.slug, provider: latest.provider, error: res.error }))
+    }
+    return serializeNode(latest, true)
+  }
+
+  async syncAllProviders(force = false): Promise<{ synced: number; failed: number }> {
+    const targets = this.loadNodes().filter(
+      (n) => n.provider === "kiwivm" && Boolean(n.provider_veid) && Boolean(n.provider_api_key),
+    )
+    if (!targets.length) return { synced: 0, failed: 0 }
+    let synced = 0
+    let failed = 0
+    const nowSec = Math.floor(Date.now() / 1000)
+    for (const node of targets) {
+      const memLastAttempt = this.lastProviderSyncSec.get(node.id) ?? 0
+      if (!isProviderSyncDue(node.provider_traffic, memLastAttempt, nowSec, force)) continue
+      const res = await this.syncNodeProvider(node.id, true)
+      if (res && !this.liveNodes.get(node.id)?.provider_traffic?.error) synced++
+      else failed++
+    }
+    return { synced, failed }
   }
 
   async regenerateNodeToken(nodeId: number) {
@@ -630,6 +755,7 @@ export class PulsarHub extends DurableObject<Env> {
     if (!this.liveNodes.has(nodeId)) return false
     this.liveNodes.delete(nodeId)
     this.lastHistorySec.delete(nodeId)
+    this.lastProviderSyncSec.delete(nodeId)
     const sql = this.ctx.storage.sql
     sql.exec("DELETE FROM nodes WHERE id = ?", nodeId)
     sql.exec("DELETE FROM metrics_minute WHERE node_id = ?", nodeId)

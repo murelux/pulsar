@@ -55,6 +55,15 @@ export function readNodesSnapshot<T>(): T[] | null {
   return Array.isArray(cached) ? (cached as T[]) : null
 }
 
+export type ProviderTraffic = {
+  used: number
+  limit: number
+  multiplier: number
+  next_reset: number
+  synced_at: number
+  error?: string
+}
+
 export type AdminNode = {
   id: number
   slug: string
@@ -76,6 +85,10 @@ export type AdminNode = {
   traffic_reset_day: number
   has_token: boolean
   vpc_binding: string
+  provider: "" | "kiwivm"
+  provider_veid: string
+  has_provider_api_key: boolean
+  provider_traffic: ProviderTraffic | null
   last_seen: number
   agent_version: string
   hostname: string
@@ -138,3 +151,5 @@ export const adminDeleteNode = (id: number) =>
   req<{ ok: boolean }>(`/api/admin/nodes/${id}`, { method: "DELETE" })
 export const adminRegenToken = (id: number) =>
   req<{ node: AdminNode; token: string }>(`/api/admin/nodes/${id}/token`, { method: "POST" })
+export const adminSyncNodeProvider = (id: number) =>
+  req<AdminNode>(`/api/admin/nodes/${id}/sync`, { method: "POST" })

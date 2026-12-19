@@ -157,9 +157,23 @@ export function parseAgentSnapshot(raw: unknown): AgentSnapshot | null {
   }
 }
 
-export function dateKeys(tsSec: number): { day: string; month: string } {
-  const iso = new Date(tsSec * 1000).toISOString()
-  return { day: iso.slice(0, 10), month: iso.slice(0, 7) }
+export function dateKeys(tsSec: number, resetDay = 1): { day: string; month: string } {
+  const d = new Date(tsSec * 1000)
+  const day = d.toISOString().slice(0, 10)
+  const rd = Math.min(31, Math.max(1, Math.floor(resetDay || 1)))
+  let y = d.getUTCFullYear()
+  let m = d.getUTCMonth() // 0-indexed
+  const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+  const effectiveReset = Math.min(rd, daysInMonth)
+  if (d.getUTCDate() < effectiveReset) {
+    m -= 1
+    if (m < 0) {
+      m = 11
+      y -= 1
+    }
+  }
+  const month = `${y}-${String(m + 1).padStart(2, "0")}`
+  return { day, month }
 }
 
 /**
@@ -169,8 +183,9 @@ export function dateKeys(tsSec: number): { day: string; month: string } {
 export function computeMetrics(
   snap: AgentSnapshot,
   prev: CounterState | null,
+  resetDay = 1,
 ): { metrics: ComputedMetrics; next: CounterState } {
-  const { day, month } = dateKeys(snap.ts)
+  const { day, month } = dateKeys(snap.ts, resetDay)
   let cpu = 0
   let rxRate = 0
   let txRate = 0

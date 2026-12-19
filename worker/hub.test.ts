@@ -7,6 +7,7 @@ import {
   computeMonthUsed,
   constantTimeEqual,
   discoverVpcBindings,
+  formatMonthStart,
   sanitizeNodePatch,
   sanitizeSettingsPatch,
   serializeNode,
@@ -86,6 +87,52 @@ assert.equal(adm.hostname, "secret-host.internal")
 assert.equal(adm.remark, "Private SSH info")
 assert.equal(adm.has_token, true)
 assert.equal("token_hash" in adm, false)
+
+// Provider credentials stay private; synced KiwiVM billing traffic overrides month_used & traffic_limit
+const kiwiNode: NodeRecord = {
+  ...sampleNode,
+  provider: "kiwivm",
+  provider_veid: "1990836",
+  provider_api_key: "super_secret_kiwi_key",
+  provider_traffic: {
+    used: 45_000_000_000,
+    limit: 500_000_000_000,
+    multiplier: 2,
+    next_reset: Date.parse("2027-01-15T00:00:00Z") / 1000,
+    synced_at: 1_760_000_000,
+  },
+}
+const kiwiPub = serializeNode(kiwiNode, false, 1_760_000_050) as Record<string, unknown>
+assert.equal(kiwiPub.month_used, 45_000_000_000)
+assert.equal(kiwiPub.traffic_limit, 500_000_000_000)
+assert.equal(kiwiPub.traffic_reset_day, 15)
+assert.equal("provider" in kiwiPub, false)
+assert.equal("provider_veid" in kiwiPub, false)
+assert.equal("provider_api_key" in kiwiPub, false)
+assert.equal("provider_traffic" in kiwiPub, false)
+
+const kiwiAdm = serializeNode(kiwiNode, true, 1_760_000_050) as Record<string, unknown>
+assert.equal(kiwiAdm.provider, "kiwivm")
+assert.equal(kiwiAdm.provider_veid, "1990836")
+assert.equal(kiwiAdm.has_provider_api_key, true)
+assert.equal("provider_api_key" in kiwiAdm, false)
+// Admin projection retains manual fallback quota/reset day instead of rounded API figures
+assert.equal(kiwiAdm.traffic_limit, 1000)
+assert.equal(kiwiAdm.traffic_reset_day, 1)
+
+// month_start clamps invalid calendar dates such as day 31 in February
+assert.equal(formatMonthStart("2026-02", 31), "2026-02-28")
+assert.equal(formatMonthStart("2024-02", 31), "2024-02-29")
+assert.equal(formatMonthStart("2026-04", 31), "2026-04-30")
+assert.equal(formatMonthStart("2026-12", 15), "2026-12-15")
+assert.equal(formatMonthStart("", 15), "")
+
+const providerPatch = sanitizeNodePatch({
+  provider: "kiwivm",
+  provider_veid: " 1990836 ",
+  provider_api_key: "   ", // empty keeps existing key
+})
+assert.deepEqual(providerPatch, { provider: "kiwivm", provider_veid: "1990836" })
 
 // Settings sanitizer & token hashing helpers
 const sPatch = sanitizeSettingsPatch({

@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
-import { computeMetrics, parseAgentSnapshot, pullNode } from "./collector.ts"
+import { computeMetrics, dateKeys, parseAgentSnapshot, pullNode } from "./collector.ts"
 
 const raw = {
   version: "1.0.0",
@@ -108,5 +108,10 @@ assert.ok(oversized)
 assert.equal(oversized.hostname.length, 128)
 assert.equal(oversized.os.length, 128)
 assert.equal(oversized.probes.length, 16)
+
+// Custom billing reset day rolls month_key on the configured day (clamped to month length)
+assert.deepEqual(dateKeys(Date.parse("2026-12-14T12:00:00Z") / 1000, 15), { day: "2026-12-14", month: "2026-11" })
+assert.deepEqual(dateKeys(Date.parse("2026-12-15T00:00:00Z") / 1000, 15), { day: "2026-12-15", month: "2026-12" })
+assert.deepEqual(dateKeys(Date.parse("2026-02-28T12:00:00Z") / 1000, 31), { day: "2026-02-28", month: "2026-02" })
 
 console.log("collector 校验通过")

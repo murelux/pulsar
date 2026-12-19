@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { daysLeft } from "@/components/NodeCard"
@@ -8,7 +8,7 @@ import {
   CHART_MARGIN, isDense, PALETTE, pct, Placeholder, RING, Swatch, axisWidth, binaryAxis, useNarrow,
 } from "@/components/detail/chart"
 import { history, type Node } from "@/lib/api"
-import { PingConfig, PingSummaryLines, probeLines, useNodePing } from "@/components/CardPing"
+import { probeProtocol } from "@/lib/latency"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
@@ -217,6 +217,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   const [picked, setPicked] = useState({ resources: 6, latency: 6 })
   const hours = picked[tab]
   const [smooth, setSmooth] = useState(false)
+  const [pingProto, setPingProto] = useState<"tcp" | "udp" | "all">("tcp")
   // Probes switched off. Hiding a slow one is what makes the fast ones readable,
   // as the axis rescales to what remains.
   const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
@@ -469,12 +470,34 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
           // `Math.round` would render 0.28% and 0.00% as the same badge, and the
           // absence of a badge denotes no loss.
           const loss = data?.loss?.[id] ?? 0
-          return { id, name: data?.probes?.[id] ?? `探测 ${id}`, points, loss }
+          const name = data?.probes?.[id] ?? `探测 ${id}`
+          return { id, name, proto: probeProtocol(name), points, loss }
         })
         .filter((s) => s.points.length > 0),
     [data],
   )
-  const probeOrder = useMemo(() => pingSeries.map((s) => s.id), [pingSeries])
+  const protoCounts = useMemo(() => {
+    let tcp = 0
+    let udp = 0
+    let other = 0
+    for (const s of pingSeries) {
+      if (s.proto === "tcp") tcp++
+      else if (s.proto === "udp") udp++
+      else other++
+    }
+    return { tcp, udp, other }
+  }, [pingSeries])
+  const hasProtoToggle = protoCounts.tcp > 0 && protoCounts.udp > 0
+  const effectiveProto: "tcp" | "udp" | "all" = hasProtoToggle
+    ? pingProto === "all" && protoCounts.other === 0
+      ? "tcp"
+      : pingProto
+    : "all"
+  const visiblePingSeries = useMemo(
+    () => (effectiveProto === "all" ? pingSeries : pingSeries.filter((s) => s.proto === effectiveProto)),
+    [pingSeries, effectiveProto],
+  )
+  const probeOrder = useMemo(() => visiblePingSeries.map((s) => s.id), [visiblePingSeries])
 
   // The hub answers in seconds; the time axis requires milliseconds. CPU and
   // each rate also span from their mean to their peak, which is the band drawn
@@ -628,8 +651,8 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   }, [data, step, node.online, slicesMax, resourceWindow])
 
   const shownProbes = useMemo(
-    () => pingSeries.filter((s) => !hiddenProbes.includes(s.id)),
-    [pingSeries, hiddenProbes],
+    () => visiblePingSeries.filter((s) => !hiddenProbes.includes(s.id)),
+    [visiblePingSeries, hiddenProbes],
   )
   // Whether the probes on screen sit far apart: a route at 300 ms beside two at
   // 3 ms. On a linear axis the slow one takes the whole panel and the fast ones
@@ -724,19 +747,6 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   }
   const billedIn = node.currency.toUpperCase()
   const used = monthUsage(node)
-  // The latest round trip to each chosen probe, a line among the facts; the
-  // same history the node's card draws its strips from (CardPing.tsx).
-  const pingSettings = useContext(PingConfig)
-  const pingEntry = useNodePing(node.id, pingSettings.hours, pingSettings.show)
-  const pingLines = useMemo(
-    () => (pingSettings.show ? probeLines(pingEntry?.data, pingSettings.probes, pingSettings.hours) : []),
-    [pingSettings.show, pingEntry?.data, pingSettings.probes, pingSettings.hours],
-  )
-  const openLatencyTab = useCallback(() => {
-    setTab("latency")
-    area.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "nearest" })
-  }, [setTab])
-  const pingNow = pingLines.length ? <PingSummaryLines lines={pingLines} onClick={openLatencyTab} /> : null
   const expired = days !== null && days < 0
   // The renewal line in parts, each kept whole on a line of its own: wrapped
   // anywhere, "到期" broke across two lines. A part after full-width
@@ -802,7 +812,6 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
           ].filter(Boolean).join(" · ")}
         />
         <Fact label="累计流量" value={`↓ ${trafficBytes(node.total_rx, node.traffic_base)} · ↑ ${trafficBytes(node.total_tx, node.traffic_base)}`} />
-        <Fact label="延迟" value={pingNow} />
       </Facts>
       <Facts title={price ? "费用" : "到期"}>
         <Fact
@@ -906,6 +915,29 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
               </button>
             ))}
           </div>
+          {tab === "latency" && hasProtoToggle && (
+            <div role="group" aria-label="延迟协议" className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 sm:h-7">
+              {([
+                ["tcp", "TCP"],
+                ["udp", "UDP"],
+                ...(protoCounts.other > 0 ? ([["all", "全部"]] as const) : []),
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={effectiveProto === value}
+                  onClick={() => setPingProto(value)}
+                  className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:h-6 ${RING} ${
+                    effectiveProto === value
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {tab === "latency" && (
             // A switch rather than the browser's own checkbox, which drew in the
             // system's colours at 13 px, too small to tap on a phone.
@@ -1001,9 +1033,9 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
 
                   {/* Under the chart: what it covers is picked at the top, what
                       is drawn in it is picked here. */}
-                  {(pingSeries.length > 1 || pingSeries.some((s) => s.loss > 0)) && (
+                  {(visiblePingSeries.length > 1 || visiblePingSeries.some((s) => s.loss > 0)) && (
                     <div className="flex flex-wrap items-center justify-center gap-1.5">
-                      {pingSeries.map((s) => {
+                      {visiblePingSeries.map((s) => {
                         const shown = !hiddenProbes.includes(s.id)
                         return (
                           <button
