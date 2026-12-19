@@ -22,7 +22,7 @@ let seenUrl = ""
 let seenMethod = ""
 let seenBody = ""
 const ok = await fetchKiwiVmServiceInfo(
-  "1990836",
+  "123456",
   "private_api_key_xyz",
   async (input, init) => {
     seenUrl = String(input)
@@ -45,7 +45,7 @@ const ok = await fetchKiwiVmServiceInfo(
 assert.equal(seenUrl, "https://api.64clouds.com/v1/getServiceInfo")
 assert.equal(seenMethod, "POST")
 assert.equal(seenUrl.includes("private_api_key_xyz"), false)
-assert.equal(seenBody, "veid=1990836&api_key=private_api_key_xyz")
+assert.equal(seenBody, "veid=123456&api_key=private_api_key_xyz")
 assert.deepEqual(ok, {
   ok: true,
   traffic: {
@@ -98,9 +98,16 @@ if (!apiErr.ok) {
   assert.equal(apiErr.error, "Authentication failure for [redacted]")
 }
 
-// HTTP error handled cleanly
-const httpErr = await fetchKiwiVmServiceInfo("123", "key_abcd", async () => new Response("fail", { status: 503 }))
-assert.deepEqual(httpErr, { ok: false, error: "KiwiVM HTTP 503" })
+// HTTP error handled cleanly with CF-Ray header and no body leak
+const httpErr = await fetchKiwiVmServiceInfo(
+  "123",
+  "key_abcd",
+  async () => new Response("secret body content", { status: 403, headers: { "cf-ray": "abc123-SJC" } }),
+)
+assert.deepEqual(httpErr, { ok: false, error: "KiwiVM HTTP 403 (CF-Ray: abc123-SJC)" })
+
+const http503 = await fetchKiwiVmServiceInfo("123", "key_abcd", async () => new Response("fail", { status: 503 }))
+assert.deepEqual(http503, { ok: false, error: "KiwiVM HTTP 503" })
 
 // Missing counters rejected
 const missingFields = await fetchKiwiVmServiceInfo(

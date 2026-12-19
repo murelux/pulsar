@@ -92,7 +92,7 @@ assert.equal("token_hash" in adm, false)
 const kiwiNode: NodeRecord = {
   ...sampleNode,
   provider: "kiwivm",
-  provider_veid: "1990836",
+  provider_veid: "123456",
   provider_api_key: "super_secret_kiwi_key",
   provider_traffic: {
     used: 45_000_000_000,
@@ -113,7 +113,7 @@ assert.equal("provider_traffic" in kiwiPub, false)
 
 const kiwiAdm = serializeNode(kiwiNode, true, 1_760_000_050) as Record<string, unknown>
 assert.equal(kiwiAdm.provider, "kiwivm")
-assert.equal(kiwiAdm.provider_veid, "1990836")
+assert.equal(kiwiAdm.provider_veid, "123456")
 assert.equal(kiwiAdm.has_provider_api_key, true)
 assert.equal("provider_api_key" in kiwiAdm, false)
 // Admin projection retains manual fallback quota/reset day instead of rounded API figures
@@ -129,10 +129,10 @@ assert.equal(formatMonthStart("", 15), "")
 
 const providerPatch = sanitizeNodePatch({
   provider: "kiwivm",
-  provider_veid: " 1990836 ",
+  provider_veid: " 123456 ",
   provider_api_key: "   ", // empty keeps existing key
 })
-assert.deepEqual(providerPatch, { provider: "kiwivm", provider_veid: "1990836" })
+assert.deepEqual(providerPatch, { provider: "kiwivm", provider_veid: "123456" })
 
 // Settings sanitizer & token hashing helpers
 const sPatch = sanitizeSettingsPatch({

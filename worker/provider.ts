@@ -86,7 +86,17 @@ export async function fetchKiwiVmServiceInfo(
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) {
-      return { ok: false, error: `KiwiVM HTTP ${res.status}` }
+      const text = await res.text().catch(() => "")
+      const cfRay = res.headers.get("cf-ray")
+      console.error("KiwiVM request failed", {
+        status: res.status,
+        cfRay,
+        server: res.headers.get("server"),
+        contentType: res.headers.get("content-type"),
+        bodyLength: text.length,
+        hasCloudflareChallengeMarker: /challenge-platform|cf-chl-/i.test(text),
+      })
+      return { ok: false, error: `KiwiVM HTTP ${res.status}${cfRay ? ` (CF-Ray: ${cfRay})` : ""}` }
     }
     const raw = (await res.json()) as Record<string, unknown> | null
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
