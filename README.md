@@ -1,6 +1,6 @@
 # Pulsar
 
-基于 Cloudflare Workers、Durable Objects 与零依赖 Go 采集器的一体化服务器监控与公开状态页项目。融合五个可自由切换的字符与写意水墨主题，支持 Cloudflare Access 单点登录管理后台、双模式采集（开箱即用 HTTPS 推送与可选 Cloudflare Tunnel VPC 私有拉取），以及三网 TCP 与 UDP DNS 延迟探测。
+基于 Cloudflare Workers、Durable Objects 与零依赖 Go 采集器的一体化服务器监控与公开状态页项目。融合五个可自由切换的字符与写意水墨主题，支持 Cloudflare Access 单点登录管理后台、双模式采集（开箱即用 HTTPS 推送与可选 Cloudflare Tunnel VPC 私有拉取）、后台统一下发的多地区 TCP 延迟探测，以及搬瓦工（KiwiVM）流量同步。
 
 [English Summary & Quick Start](#english)
 
@@ -8,19 +8,15 @@
 
 ## 核心特性
 
-- **五主题场景自由切换**：内置幽灵（默认）、锦鲤、墨竹、红梅、苍松与收起共 6 项切换选项。联动专属浅深配色、动态图标、页脚署名与 Hero 右侧组件：
-  - 幽灵：灰绿阴天与无月长夜配色，ASCII 幽灵鬼域场景与 3D 点阵地球仪。
-  - 锦鲤：米白宣纸与暖炭墨配色，ASCII 游鱼池塘（支持点击水面投喂）与 3D 点阵地球仪。
-  - 墨竹：宣纸松烟墨与朱砂角标，写意墨竹手卷与可选竖排题跋。
-  - 红梅：宣纸松烟墨与朱砂角标，红梅寒江画景与全球平铺水墨舆图（支持点击地区印章筛选）。
-  - 苍松：宣纸松烟墨与朱砂角标，绝壁迎客松画景与集群水位弧环、三网晴雨及高负荷列表。
+- **五主题场景自由切换**：内置幽灵（默认）、锦鲤、墨竹、红梅、苍松与收起共 6 项切换选项，联动专属浅深配色、动态图标与页脚署名（苍松右侧附集群水位弧环、三网晴雨与高负荷列表）。
 - **开箱即用双模式采集**：
-  - 推送模式（默认）：Fork 仓库即可零改配置部署，在管理后台添加服务器并复制一条安装命令，采集器通过 HTTPS 主动每秒上报实时速率与毫秒延迟，无需开放服务器入站端口，也不需要 Tunnel。
+  - 推送模式（默认）：Fork 仓库即可零改配置部署，在管理后台添加服务器并复制一条安装命令，采集器通过 HTTPS 主动上报实时指标与毫秒延迟（默认 **15 秒**，后台可调），无需开放服务器入站端口，也不需要 Tunnel。
   - 拉取模式（可选）：在私有 Wrangler 配置中声明任意 `NODE_` 开头的 Workers VPC Service 绑定后，Worker 会自动发现并通过 Cloudflare Tunnel 私有拉取本机指标，无人观看时仅依赖 1 分钟 Cron 落盘，有人观看时按秒拉取至内存并推送。
-- **极简 Go 静态采集器**：零外部依赖与零 Python 依赖，支持 Docker 优先（基于 `FROM scratch` 构建，只读文件系统，内存上限 32 MB）与硬化 systemd 回退，内含电信、联通、移动 TCP 与 UDP 53 DNS 延迟探测（后台缓存默认 30 秒，最低 5 秒）。
-- **Cloudflare Access 集成登录后台**：公开首页、节点详情与安装脚本完全免登录；管理后台 `/admin` 与管理接口 `/api/admin/*` 由 Cloudflare Access 边缘拦截叠加 Worker 端 Web Crypto RS256 JWKS 验签双重保护。节点与主题设置持久化在 Durable Object SQLite 中。
-- **三网延迟与双币折算**：支持卡片与表格双视图展示延迟色块、丢包率与按延迟排序；支持 CNY 与 USD 实时汇率折算月均支出与剩余价值（可在后台关闭外部汇率请求）。
-- **精简界面与按需加载**：所有主题引擎、右侧可视化组件与管理后台均按需懒加载拆分；首页主数字展示今日上下行流量与累计总量，服务器详情页完整保留资源与延迟历史趋势图。工具链基于 Bun。
+- **极简 Go 静态采集器（`v1.2.2`）**：零外部依赖与零 Python 依赖，支持 Docker 优先（基于 `FROM scratch` 构建，只读文件系统，内存上限 32 MB）与硬化 systemd 回退；仅做高精度 TCP 握手探测（计时外解析 IPv4 并缓存 5 分钟、握手完成即停表、连测 3 次取中位数、限 4 路并发），且仅在产生新一轮探测结果时随上报携带延迟数组。
+- **后台集中配置与自动保存**：顺序为「全局配置 → 服务器 → 探测地区」，全局配置与探测地区改动后自动保存；支持多地区（最多 24 个地区 / 48 条 TCP 目标）、上报间隔与探测间隔统一下发，`v1.2.0+` 采集器上报时自动内存热更新（无需重启或重跑脚本）。
+- **Cloudflare Access 集成登录后台**：公开首页、节点详情与安装脚本完全免登录；管理后台 `/admin` 与管理接口 `/api/admin/*` 由 Cloudflare Access 边缘拦截叠加 Worker 端 Web Crypto RS256 JWKS 验签双重保护。节点与主题设置持久化在 Durable Object SQLite 中，支持可选搬瓦工 KiwiVM API 真实流量同步。
+- **延迟可视化与多币折算**：首页按 `地区 + 协议` 展示延迟色块并按低延迟排序；详情页提供运营商单选、纯地区名图例、削峰开关与 5 列 `ms 排序` 网格；支持 `CNY / USD / GBP / EUR / JPY` 任意组合为主要货币与对比货币实时汇率折算（可在后台关闭外部汇率请求）。
+- **精简界面与按需加载**：所有主题引擎、状态面板与管理后台均按需懒加载拆分；首页主数字展示今日上下行流量与累计总量，服务器详情页完整保留资源与延迟历史趋势图。工具链基于 Bun。
 
 ## 快速部署（Cloudflare Workers，推送模式）
 
@@ -48,32 +44,38 @@ npx wrangler deploy
 
 4. 打开 `https://你的域名/admin` 完成登录，点击「新增节点」，复制生成的一键安装命令到目标服务器执行。
 
-## 服务器安装与卸载
+## 服务器安装、升级与卸载
 
 安装脚本由 Worker 动态注入当前访问域名，自动检测架构（`linux/amd64` 或 `linux/arm64`）并校验 SHA-256。
 
 推送模式安装（令牌由管理后台生成，仅显示一次）：
 
 ```bash
-curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --token <NODE_TOKEN>
+curl -fsSL https://status.example.com/install.sh -o /tmp/pulsar-install.sh && printf '%s' '<NODE_TOKEN>' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh
 ```
+
+升级已有采集器（保留 `/etc/pulsar-agent/agent.env` 中的现有令牌，无需重置）：
+
+```bash
+TOK=$(sudo grep '^PULSAR_TOKEN=' /etc/pulsar-agent/agent.env | cut -d= -f2-) && \
+curl -fsSL https://status.example.com/install.sh -o /tmp/pulsar-install.sh && \
+printf '%s' "$TOK" | sudo sh /tmp/pulsar-install.sh --token-stdin; \
+rm -f /tmp/pulsar-install.sh; unset TOK
+```
+
+> 仅在采集器（`agent/`）本身发布新版本时才需执行上述升级命令；升级至 `v1.2.2` 后，在后台修改探测地区、目标地址、上报间隔或探测间隔均会自动热更新，无需登录服务器。
 
 可选参数：
 
 | 参数 | 作用 |
 | --- | --- |
-| `--interval 1` | 设置推送间隔秒数（默认 1，最小 1） |
+| `--interval 15` | 设置初始推送间隔秒数（默认 15，最小 1；后台配置下发后以服务端为准） |
+| `--token-stdin` | 从标准输入读取令牌，避免令牌进入命令历史或进程参数 |
 | `--mode systemd` | 强制使用 systemd 服务模式（默认 Docker 优先） |
 | `--url https://status.example.com` | 手动指定站点地址 |
 | `--uninstall` | 一键卸载容器、服务、二进制与配置目录 |
 
-三网探测目标配置文件位于服务器 `/etc/pulsar-agent/probes.json`，修改后重启容器，或执行：
-
-```bash
-systemctl restart pulsar-agent
-```
-
-推送令牌以 `0600` 权限保存在 `/etc/pulsar-agent/agent.env` 中。安装完成后，运行中的采集器从该环境文件读取令牌；服务端仅保存其 SHA-256 哈希。
+离线回退探测文件位于服务器 `/etc/pulsar-agent/probes.json`，推送模式连上服务端后由 `/admin` 中的「探测地区」统一覆盖。推送令牌以 `0600` 权限保存在 `/etc/pulsar-agent/agent.env` 中，服务端仅保存其 SHA-256 哈希。
 
 ## 可选：Cloudflare Tunnel VPC 私有拉取模式
 
@@ -83,11 +85,11 @@ systemctl restart pulsar-agent
 curl -fsSL https://status.example.com/install.sh | sudo sh
 ```
 
-## 关于每秒实时采集与流量消耗
+## 关于采集间隔与流量消耗
 
-- 历史指标（用于详情页趋势图与延迟色块）始终按每 1 分钟写入一次 SQLite，符合 Cloudflare Cron 最小粒度并避免行写入费用激增。
-- 推送模式下，采集器每秒读取本机 `/proc` 并通过 HTTPS 上报一次；服务端实时态仅更新在内存并广播给已连接浏览器，同一分钟内只落盘一次历史记录。若希望进一步节省服务器出站流量或 Cloudflare 请求数，可在安装命令中传入 `--interval 5` 或 `--interval 15`。
-- 三网 TCP 与 UDP DNS 探测在采集器后台独立缓存执行（默认 30 秒，最低 5 秒），高频上报不会向运营商探测目标发送高频探测包。
+- 历史指标（用于详情页趋势图与延迟色块）按每 1 分钟聚合写入 SQLite，符合 Cloudflare Cron 最小粒度并控制写入量。
+- 推送模式默认**每 15 秒上报一次**、**每 60 秒执行一次 TCP 握手探测**（均可在 `/admin`「探测地区」中随时调整并自动热更新），且仅在产生新一轮探测结果时随上报携带延迟数组。
+- 以 4 个地区（12 条 TCP 目标）为例，单台 VPS 每月总流量与 Worker 请求数均远低于 `1s / 30s` 默认方案，Cloudflare Workers 免费版也能轻松支撑多台节点。
 
 ## 作为原版 Monitor 主题使用
 
@@ -149,15 +151,16 @@ bun run cf:types
 
 ## English
 
-Pulsar is an all-in-one server monitor and public status page built on Cloudflare Workers, SQLite Durable Objects, and a zero-dependency Go collector. It ships with five switchable ASCII and Chinese ink-wash themes, Cloudflare Access SSO administration, dual-mode data collection (zero-config HTTPS push by default, plus optional private Cloudflare Tunnel VPC pull), and 3-carrier TCP / UDP DNS latency probing.
+Pulsar is an all-in-one server monitor and public status page built on Cloudflare Workers, SQLite Durable Objects, and a zero-dependency Go collector. It ships with five switchable ASCII and Chinese ink-wash themes, Cloudflare Access SSO administration, dual-mode data collection (zero-config HTTPS push by default, plus optional private Cloudflare Tunnel VPC pull), centralized multi-region TCP latency probing, and optional BandwagonHost (KiwiVM) traffic sync.
 
 ### Highlights
 
-- **Five switchable themes**: Ghost (default), Koi Pond (interactive click-to-feed), Bamboo Scroll, Plum Ink Map (interactive region filtering), and Cliffside Pine (fleet resource gauges and carrier weather), plus a collapse option.
+- **Five switchable themes**: Ghost (default), Koi Pond (interactive click-to-feed), Bamboo Scroll, Plum Blossom, and Cliffside Pine (fleet resource gauges and carrier weather), plus a collapse option.
 - **Zero-edit fork & deploy**: The repository `wrangler.jsonc` contains no personal domains, Tunnel/VPC IDs, or secrets, and sets `keep_vars` to true so you manage your domain and Cloudflare Access variables directly in the Cloudflare Dashboard.
-- **Dual-mode collector**:
-  - Push mode (default): Create a node in `/admin` and run the generated one-line curl installer. The static Go binary pushes live metrics outbound over HTTPS every second (configurable with `--interval`) with no inbound ports and no Tunnel required.
+- **Dual-mode collector (`v1.2.2`)**:
+  - Push mode (default): Create a node in `/admin` and run the generated one-line curl installer. The static Go binary pushes metrics outbound over HTTPS (default **15s**, configurable in `/admin`) and runs TCP handshake probes (default **60s**, IPv4 DNS resolved & cached outside timing, 3-sample median, 4-worker concurrency limit, delta-reported only when a new probe round completes).
   - VPC pull mode (optional): Any `NODE_*` Workers VPC Service bindings added to your private Wrangler config are discovered dynamically and pulled over Cloudflare Tunnel.
+- **Auto-saved admin & hot-reload probes**: Manage global display settings (including any `CNY / USD / GBP / EUR / JPY` primary & comparison currency pair), servers, and up to 24 probe regions (48 TCP targets) with auto-save in `/admin`. Agents on `v1.2.0+` hot-reload probe targets and intervals automatically without restarting or re-running install scripts.
 - **Cloudflare Access SSO**: Public views remain open without login. `/admin` and `/api/admin/*` are protected by Cloudflare Access plus Worker-side Web Crypto RS256 JWKS verification. Node and theme settings persist in Durable Object SQLite (`site.config.ts` is used only as initial seed).
 - **Minimal runtime footprint**: Docker-first `FROM scratch` container (read-only rootfs, cap-drop ALL, 32 MB memory cap, non-root user 65534) with automatic fallback to hardened systemd (`DynamicUser`, `ProtectSystem=strict`, `MemoryMax=32M`). Zero Python required.
 
@@ -181,8 +184,19 @@ npx wrangler deploy
 4. Sign in at `https://your-domain/admin`, add a node, and run the displayed one-line install command on your server:
 
 ```bash
-curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --token <NODE_TOKEN>
+curl -fsSL https://status.example.com/install.sh -o /tmp/pulsar-install.sh && printf '%s' '<NODE_TOKEN>' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh
 ```
+
+To upgrade an existing agent while keeping its token from `/etc/pulsar-agent/agent.env`:
+
+```bash
+TOK=$(sudo grep '^PULSAR_TOKEN=' /etc/pulsar-agent/agent.env | cut -d= -f2-) && \
+curl -fsSL https://status.example.com/install.sh -o /tmp/pulsar-install.sh && \
+printf '%s' "$TOK" | sudo sh /tmp/pulsar-install.sh --token-stdin; \
+rm -f /tmp/pulsar-install.sh; unset TOK
+```
+
+Re-running the script is only needed when upgrading the `agent/` binary itself; changes to probe regions, targets, report interval, or probe interval in `/admin` hot-reload automatically.
 
 ### Use as an original Monitor theme
 
