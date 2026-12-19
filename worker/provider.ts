@@ -47,10 +47,14 @@ export type ProviderSyncResult =
   | { ok: true; traffic: ProviderTraffic }
   | { ok: false; error: string }
 
-function redactSecret(message: string, secret: string): string {
-  const trimmed = message.trim().slice(0, 200)
-  if (!secret || secret.length < 4) return trimmed
-  return trimmed.split(secret).join("[redacted]")
+function redactSecret(message: string, secrets: string[]): string {
+  let out = message.trim().slice(0, 400)
+  for (const secret of secrets) {
+    if (secret && secret.length >= 4) {
+      out = out.split(secret).join("[redacted]")
+    }
+  }
+  return out
 }
 
 function isNonNegFinite(val: unknown): val is number {
@@ -88,13 +92,17 @@ export async function fetchKiwiVmServiceInfo(
     if (!res.ok) {
       const text = await res.text().catch(() => "")
       const cfRay = res.headers.get("cf-ray")
+      const isDummyProbe = cleanVeid === "123456" && cleanKey === "invalid_test"
       console.error("KiwiVM request failed", {
         status: res.status,
         cfRay,
+        cfCacheStatus: res.headers.get("cf-cache-status"),
         server: res.headers.get("server"),
         contentType: res.headers.get("content-type"),
         bodyLength: text.length,
         hasCloudflareChallengeMarker: /challenge-platform|cf-chl-/i.test(text),
+        isDummyProbe,
+        bodyPreview: redactSecret(text, [cleanKey, cleanVeid]),
       })
       return { ok: false, error: `KiwiVM HTTP ${res.status}${cfRay ? ` (CF-Ray: ${cfRay})` : ""}` }
     }
@@ -107,7 +115,7 @@ export async function fetchKiwiVmServiceInfo(
       const msg = typeof raw.message === "string" && raw.message.trim()
         ? raw.message
         : `KiwiVM error ${String(errCode ?? "unknown")}`
-      return { ok: false, error: redactSecret(msg, cleanKey) }
+      return { ok: false, error: redactSecret(msg, [cleanKey]) }
     }
     if (!isNonNegFinite(raw.data_counter) || !isNonNegFinite(raw.plan_monthly_data)) {
       return { ok: false, error: "KiwiVM 缺少流量计数字段" }
@@ -132,6 +140,6 @@ export async function fetchKiwiVmServiceInfo(
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { ok: false, error: redactSecret(msg || "KiwiVM 请求失败", cleanKey) }
+    return { ok: false, error: redactSecret(msg || "KiwiVM 请求失败", [cleanKey]) }
   }
 }

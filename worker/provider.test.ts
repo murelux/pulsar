@@ -98,11 +98,15 @@ if (!apiErr.ok) {
   assert.equal(apiErr.error, "Authentication failure for [redacted]")
 }
 
-// HTTP error handled cleanly with CF-Ray header and no body leak
+// HTTP error handled cleanly with CF-Ray header, redacted body preview, and no error-field leak
 const httpErr = await fetchKiwiVmServiceInfo(
-  "123",
-  "key_abcd",
-  async () => new Response("secret body content", { status: 403, headers: { "cf-ray": "abc123-SJC" } }),
+  "123456",
+  "key_secret_abcd",
+  async () =>
+    new Response("Forbidden for 123456 key_secret_abcd", {
+      status: 403,
+      headers: { "cf-ray": "abc123-SJC", "cf-cache-status": "DYNAMIC" },
+    }),
 )
 assert.deepEqual(httpErr, { ok: false, error: "KiwiVM HTTP 403 (CF-Ray: abc123-SJC)" })
 
