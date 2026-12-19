@@ -11,6 +11,7 @@ import {
   recent,
   SLOW_MS,
 } from "@/lib/latency"
+import { useI18n, type Strings } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /**
@@ -348,9 +349,9 @@ function lossTone(loss: number): string {
 }
 
 /** The strip in words, for a screen reader: what the colours show at a glance. */
-const spoken = (lines: ProbeLine[]) =>
-  lines.map((l) => `${l.label} ${ms(l.latest)}${l.typical !== null ? `，常态 ${ms(l.typical)}` : ""}${l.loss >= 1 ? `，丢包 ${l.loss.toFixed(1)} %` : ""}`).join("；")
-const ms = (v: number | null | undefined) => (v === undefined ? "—" : v === null ? "超时" : v < 1 ? "<1 ms" : `${Math.round(v)} ms`)
+const ms = (v: number | null | undefined, timeout: string) => (v === undefined ? "—" : v === null ? timeout : v < 1 ? "<1 ms" : `${Math.round(v)} ms`)
+const spoken = (lines: ProbeLine[], t: Strings) =>
+  lines.map((l) => `${l.label} ${ms(l.latest, t.timeout)}${l.typical !== null ? `, ${t.typicalLabel} ${ms(l.typical, t.timeout)}` : ""}${l.loss >= 1 ? `, ${t.lossLabel} ${l.loss.toFixed(1)} %` : ""}`).join("; ")
 
 function hhmm(sec: number): string {
   const d = new Date(sec * 1000)
@@ -359,8 +360,9 @@ function hhmm(sec: number): string {
 
 /** A probe's row: name, strip, latest, loss. */
 function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
+  const { t } = useI18n()
   const step = (hours * 3600) / SLOTS
-  const summary = `最近 ${hours} 小时 · 常态 ${line.typical === null ? "—" : ms(line.typical)}${line.loss > 0 ? ` · 丢包 ${line.loss.toFixed(1)} %` : ""}\n绿 <${MID_MS} ms · 黄 ${MID_MS}–${SLOW_MS} ms · 红 ≥${SLOW_MS} ms / 超时\n颜色越深，比这条线平时越慢`
+  const summary = `${t.recentHours(hours)} · ${t.typicalLabel} ${line.typical === null ? "—" : ms(line.typical, t.timeout)}${line.loss > 0 ? ` · ${t.lossLabel} ${line.loss.toFixed(1)} %` : ""}\n<${MID_MS} ms · ${MID_MS}–${SLOW_MS} ms · ≥${SLOW_MS} ms / ${t.timeout}`
   return (
     <div className="grid grid-cols-[4.75rem_minmax(0,1fr)_4.75rem] items-center gap-2 text-xs">
       <span className="truncate text-muted-foreground transition-colors group-hover/ping:text-foreground" data-tip={`${line.name} · ${summary}`}>{line.label}</span>
@@ -371,20 +373,20 @@ function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
       <span
         className="-mr-px flex h-2.5 min-w-0"
         role="img"
-        aria-label={`${line.name} 最近 ${hours} 小时延迟，绿顺畅、黄偏高、红较慢或超时，颜色越深比平时越慢`}
+        aria-label={`${line.name} ${t.recentHours(hours)} ${t.latencyLabel}`}
       >
         {line.slots.map((v, i) => (
           <span
             key={i}
             className="h-full min-w-0 flex-1 pr-px"
-            data-tip={`${hhmm(line.start + i * step)} · ${v === undefined ? "无数据" : ms(v)}`}
+            data-tip={`${hhmm(line.start + i * step)} · ${v === undefined ? t.noData : ms(v, t.timeout)}`}
           >
             <span className={cn("block h-full w-full rounded-[1px]", shade(v, line.typical))} />
           </span>
         ))}
       </span>
       <span className={cn("tnum text-right whitespace-nowrap", latencyTone(line.latest))} data-tip={summary}>
-        {ms(line.latest)}
+        {ms(line.latest, t.timeout)}
         {line.loss >= 1 && <span className={cn("ml-1 text-[10px]", lossTone(line.loss))}>{Math.round(line.loss)}%</span>}
       </span>
     </div>
@@ -399,6 +401,7 @@ export type OpenNode = (id: number, tab?: "resources" | "latency") => void
  * the card does not grow under the reader. Clicking opens the latency tab.
  */
 export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onOpen?: OpenNode }) {
+  const { t } = useI18n()
   const { show, probes, hours } = useContext(PingConfig)
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
@@ -419,7 +422,7 @@ export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onO
       <div
         role={clickable ? "button" : undefined}
         tabIndex={clickable ? 0 : undefined}
-        aria-label={clickable ? `网络延迟：${spoken(lines)}。查看延迟图表` : undefined}
+        aria-label={clickable ? `${t.latencyLabel}: ${spoken(lines, t)}. ${t.viewLatencyTip}` : undefined}
         onClick={clickable ? (e) => { e.stopPropagation(); onOpen(id, "latency") } : undefined}
         onKeyDown={clickable ? (e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -452,6 +455,7 @@ export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onO
  * line, their names beneath. Asks once the row nears the screen.
  */
 export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onOpen?: OpenNode }) {
+  const { t } = useI18n()
   const { show, probes, hours } = useContext(PingConfig)
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
@@ -465,14 +469,14 @@ export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onO
   const lines = probeLines(entry?.data, probes, hours)
   const clickable = !!onOpen && lines.length > 0
   const cellTip = lines.length
-    ? `${lines.map((l) => `${l.name} ${ms(l.latest)}${l.loss >= 1 ? ` · 丢包 ${l.loss.toFixed(1)} %` : ""}`).join("\n")}${clickable ? "\n点击查看延迟图表" : ""}`
+    ? `${lines.map((l) => `${l.name} ${ms(l.latest, t.timeout)}${l.loss >= 1 ? ` · ${t.lossLabel} ${l.loss.toFixed(1)} %` : ""}`).join("\n")}${clickable ? `\n${t.clickViewLatency}` : ""}`
     : undefined
   return (
     <div
       ref={box}
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
-      aria-label={clickable ? `网络延迟：${spoken(lines)}。查看延迟图表` : undefined}
+      aria-label={clickable ? `${t.latencyLabel}: ${spoken(lines, t)}. ${t.viewLatencyTip}` : undefined}
       data-tip={cellTip}
       onClick={clickable ? (e) => { e.stopPropagation(); onOpen(id, "latency") } : undefined}
       onKeyDown={clickable ? (e) => {
@@ -493,7 +497,7 @@ export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onO
             {lines.map((l, i) => (
               <span key={l.id} className={latencyTone(l.latest)}>
                 {i > 0 && <span className="text-muted-foreground"> · </span>}
-                {l.latest === undefined ? "—" : l.latest === null ? "超时" : l.latest < 1 ? "<1" : Math.round(l.latest)}
+                {l.latest === undefined ? "—" : l.latest === null ? t.timeout : l.latest < 1 ? "<1" : Math.round(l.latest)}
               </span>
             ))}
             {lines.some((l) => typeof l.latest === "number") && <span className="text-muted-foreground"> ms</span>}
@@ -509,13 +513,14 @@ export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onO
 
 /** Colored inline summary of probe lines, optionally clickable to jump to the latency tab. */
 export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onClick?: () => void }) {
+  const { t } = useI18n()
   if (!lines.length) return null
   const content = lines.map((l, i) => (
     <span key={l.id}>
       {i > 0 && <span className="text-muted-foreground"> · </span>}
       <span className="whitespace-nowrap">
         <span className="text-muted-foreground">{l.name} </span>
-        <span className={latencyTone(l.latest)}>{ms(l.latest)}</span>
+        <span className={latencyTone(l.latest)}>{ms(l.latest, t.timeout)}</span>
       </span>
     </span>
   ))
@@ -524,7 +529,7 @@ export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onCli
     <button
       type="button"
       onClick={onClick}
-      data-tip="查看网络延迟图表"
+      data-tip={t.viewLatencyTip}
       className="cursor-pointer rounded-sm text-right outline-none hover:underline hover:decoration-border hover:underline-offset-4 focus-visible:ring-[3px] focus-visible:ring-focus"
     >
       {content}

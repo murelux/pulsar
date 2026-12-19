@@ -13,7 +13,8 @@ import { Meter } from "@/components/Meter"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
 import { convert, convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
-import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, sinceSeen, trafficBytes, uptime } from "@/lib/format"
+import { bytes, daysUntil, money, osName, pair, percent, rate, sinceSeen, trafficBytes } from "@/lib/format"
+import { cycleLabel, uptimeShort, uptimeText, useI18n, type Strings } from "@/lib/i18n"
 import { monthUsage } from "@/lib/traffic"
 import { cn } from "@/lib/utils"
 
@@ -71,7 +72,8 @@ export function daysLeft(node: Node): number | null {
  * durations, so the badge keeps its shape either way.
  */
 export function Status({ node }: { node: Node }) {
-  return <StatusBadge {...statusOf(node)} />
+  const { t } = useI18n()
+  return <StatusBadge {...statusOf(node, t)} />
 }
 
 type Tone = "online" | "offline" | "fresh"
@@ -81,16 +83,11 @@ type Tone = "online" | "offline" | "fresh"
  * badge shows it in whole days, so most pushes leave these unchanged and the
  * badge as it was.
  */
-function statusOf(node: Node): { word: string; label: string; full: string | undefined; tone: Tone } {
+function statusOf(node: Node, t: Strings): { word: string; label: string; full: string | undefined; tone: Tone } {
   const down = sinceSeen(node)
-  // Whole days once there are any, whole hours under a day: on a badge, "11 天"
-  // or "12 小时" reads at a glance where "12 小时 52 分" is a sentence that
-  // crowds the node's name. The full figure is on hover.
-  const short = (seconds: number) =>
-    seconds >= 86400 ? `${Math.floor(seconds / 86400)} 天` : seconds >= 3600 ? `${Math.floor(seconds / 3600)} 小时` : uptime(seconds)
-  const word = node.online ? "在线" : deployed(node) ? "离线" : "未接入"
-  const label = node.online ? (node.metrics ? short(node.metrics.uptime) : "") : deployed(node) && down >= 60 ? short(down) : ""
-  const full = node.online ? (node.metrics ? `已运行 ${uptime(node.metrics.uptime)}` : "已连上，等待上报") : deployed(node) && down >= 60 ? `离线 ${uptime(down)}` : word
+  const word = node.online ? t.online : deployed(node) ? t.offline : t.undeployed
+  const label = node.online ? (node.metrics ? uptimeShort(node.metrics.uptime, t) : "") : deployed(node) && down >= 60 ? uptimeShort(down, t) : ""
+  const full = node.online ? (node.metrics ? t.uptimeFull(uptimeText(node.metrics.uptime, t)) : t.connectedWaiting) : deployed(node) && down >= 60 ? t.offlineFor(uptimeText(down, t)) : word
   return { word, label, full, tone: node.online ? "online" : deployed(node) ? "offline" : "fresh" }
 }
 
@@ -163,21 +160,18 @@ const OsIcon = memo(function OsIcon({ os }: { os: string }) {
 // blank corner asserts neither. Past the date is the page's red; within a week
 // of it, the amber before the red.
 function Expiry({ days }: { days: number | null }) {
-  if (days === null) return <span className="text-xs text-muted-foreground" data-tip="没有到期日">长期</span>
+  const { t } = useI18n()
+  if (days === null) return <span className="text-xs text-muted-foreground" data-tip={t.noExpiryTip}>{t.forever}</span>
   const tone = days < 0 ? "text-hot" : days <= 7 ? "text-warn" : "text-muted-foreground"
   return (
     <span className={cn("tnum text-xs", tone)}>
-      {days < 0 ? `已过期 ${-days} 天` : days === 0 ? "今天到期" : `${days} 天后到期`}
+      {days < 0 ? t.expiredDays(-days) : days === 0 ? t.expiresToday : t.expiresInDays(days)}
     </span>
   )
 }
 
 /**
- * What the node costs and what is left of it, the card's last line, counted
- * only in renminbi and dollars. A price billed in either stays as billed; one
- * billed in anything else is shown in the operator's counting currency, with
- * the original on hover. On the right, what the days until expiry are worth,
- * in that same currency, so every card's figure compares with the next.
+ * What the node costs and what is left of it, the card's last line.
  */
 const Price = memo(function Price({ price, currency, billing_cycle, days, rates, primary }: {
   price: number
@@ -187,6 +181,7 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
   rates: Rates
   primary: PrimaryCurrency
 }) {
+  const { t } = useI18n()
   const node = { price, currency, billing_cycle }
   const left = remaining(node, days)
   const code = currency.toUpperCase()
@@ -194,30 +189,30 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
     const val = convertTo(amount, from, primary, rates)
     return val !== null ? money(val, primary) : money(amount, from)
   }
-  const billed = node.price > 0 && code !== primary && code !== "CNY" ? convert(node.price, code, rates) : null
+  const billed = node.price > 0 && code !== primary ? convert(node.price, code, rates) : null
   const worth = left === null ? null : convert(left, code, rates)
   return (
     <div className="mt-2.5 flex items-center justify-between gap-3 text-xs">
       <span
         className="tnum inline-flex min-w-0 items-center gap-1.5"
-        data-tip={billed ? `账单 ${money(node.price, code)}` : undefined}
+        data-tip={billed ? t.billedTip(money(node.price, code)) : undefined}
       >
         <TagIcon className="size-3 shrink-0 text-muted-foreground" />
         {node.price > 0 ? (
           <span className="truncate">
             {billed ? `≈${pick(node.price)}` : money(node.price, code)}
-            <span className="text-muted-foreground"> / {cycle(node.billing_cycle)}</span>
+            <span className="text-muted-foreground"> / {cycleLabel(node.billing_cycle, t)}</span>
           </span>
         ) : (
-          <span className="text-muted-foreground">免费</span>
+          <span className="text-muted-foreground">{t.free}</span>
         )}
       </span>
       {left !== null && (
         <span
           className="tnum inline-flex min-w-0 shrink-0 items-baseline gap-1.5"
-          data-tip={`剩余 ${days} 天按当前价格折算${worth ? `：${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
+          data-tip={t.remainingTip(days!, worth ? `${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : "")}
         >
-          <span className="text-muted-foreground">剩余</span>
+          <span className="text-muted-foreground">{t.remaining}</span>
           <span className="font-medium">{worth ? pick(left) : money(left, code)}</span>
         </span>
       )}
@@ -240,6 +235,7 @@ const CardHead = memo(function CardHead({ node, name, os, virt, arch, days, stat
   days: number | null
   status: ReturnType<typeof statusOf>
 }) {
+  const { t } = useI18n()
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
@@ -252,7 +248,7 @@ const CardHead = memo(function CardHead({ node, name, os, virt, arch, days, stat
         <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           {os && <OsIcon os={os} />}
           <span className="truncate">
-            {os ? [virt !== "none" && virt, arch].filter(Boolean).join(" · ") : "等待首次上报"}
+            {os ? [virt !== "none" && virt, arch].filter(Boolean).join(" · ") : t.waitingFirstReport}
           </span>
         </p>
       </div>
@@ -286,12 +282,13 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
   primary: PrimaryCurrency
   onOpen: OpenNode
 }) {
+  const { t } = useI18n()
   const m = node.metrics
   const days = daysLeft(node)
   const used = monthUsage(node)
   const traffic = node.traffic_limit > 0
     ? pair(used, node.traffic_limit, node.traffic_base)
-    : `${trafficBytes(used, node.traffic_base)} · ${FOREVER}`
+    : `${trafficBytes(used, node.traffic_base)} · ${t.forever}`
 
   return (
     <Card
@@ -332,7 +329,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
         virt={node.virt}
         arch={node.arch}
         days={days}
-        status={statusOf(node)}
+        status={statusOf(node, t)}
       />
 
       {/* What the operator wants a visitor to know about this node, in their
@@ -367,24 +364,24 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
             {/* The core count belongs beside the word CPU: it is what the
                 percentage and the load averages are both measured against. */}
             <Meter
-              label={`CPU ${node.cpu_cores} 核`}
+              label={t.cpuCores(node.cpu_cores)}
               pct={m ? m.cpu : null}
-              foot={m ? `负载 ${m.load.map((n) => n.toFixed(2)).join(" ")}` : "—"}
+              foot={m ? `${t.loadLabel} ${m.load.map((n) => n.toFixed(2)).join(" ")}` : "—"}
             />
             <Meter
-              label="内存"
+              label={t.memLabel}
               pct={m ? percent(m.mem_used, m.mem_total) : null}
               foot={m ? pair(m.mem_used, m.mem_total) : bytes(node.mem_total)}
             />
             <Meter
-              label="硬盘"
+              label={t.diskLabel}
               pct={m ? percent(m.disk_used, m.disk_total) : null}
               foot={m ? pair(m.disk_used, m.disk_total) : bytes(node.disk_total)}
             />
             <Meter
-              label="流量"
+              label={t.trafficLabel}
               pct={node.traffic_limit > 0 ? percent(used, node.traffic_limit) : null}
-              empty={FOREVER}
+              empty={t.forever}
               warn={TRAFFIC_WARN}
               foot={traffic}
             />
@@ -401,11 +398,11 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
             </span>
             <span className="tnum inline-flex items-center gap-1.5 text-muted-foreground">
               <InIcon className="size-3" />
-              累计 {trafficBytes(node.total_rx, node.traffic_base)}
+              {t.totalShort} {trafficBytes(node.total_rx, node.traffic_base)}
             </span>
             <span className="tnum inline-flex items-center gap-1.5 text-muted-foreground">
               <OutIcon className="size-3" />
-              累计 {trafficBytes(node.total_tx, node.traffic_base)}
+              {t.totalShort} {trafficBytes(node.total_tx, node.traffic_base)}
             </span>
           </div>
           <CardPing id={node.id} onOpen={onOpen} />
@@ -425,7 +422,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
         /* Never connected: nothing to plot, so the card stays short rather than
            padding out to match its neighbours. */
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          还没有接入。在后台生成安装命令并执行一次。
+          {t.notConnectedHint}
         </p>
       )}
     </Card>
@@ -438,6 +435,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
  * operator's line for visitors under it, whole.
  */
 export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
+  const { t } = useI18n()
   return (
     // One bottom padding for both scenes, room for the realm's graveyard under
     // the name and open water for the pond: switching scene then moves nothing
@@ -445,7 +443,7 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
     // again on every frame of the switch.
     <section data-sky-dim="" className="relative mx-auto w-full max-w-[1320px] px-4 pt-2 pb-8 sm:px-6 sm:pb-10 lg:pt-4 lg:pb-12 [.tall-scene_&]:sm:pb-16 [.tall-scene_&]:lg:pb-20">
       <button type="button" onClick={onBack} className="mb-3 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground sm:mb-5 sm:min-h-0">
-        <BackIcon className="size-4" /> 全部节点
+        <BackIcon className="size-4" /> {t.backToAllNodes}
       </button>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {/* Top-aligned, the flag set on the first line's middle: centred, it
@@ -464,7 +462,7 @@ export function NodeHead({ node, onBack }: { node: Node; onBack: () => void }) {
         {node.group && <Badge className="font-normal text-muted-foreground">{node.group}</Badge>}
       </div>
       <p className="mt-3 text-sm text-muted-foreground">
-        {[osName(node.os), node.virt !== "none" ? node.virt : "", node.arch].filter(Boolean).join(" · ") || "等待首次上报"}
+        {[osName(node.os), node.virt !== "none" ? node.virt : "", node.arch].filter(Boolean).join(" · ") || t.waitingFirstReport}
       </p>
       {node.public_remark && (
         <p className="mt-4 max-w-2xl border-l-2 border-marker/60 pl-3 text-sm leading-relaxed break-words">

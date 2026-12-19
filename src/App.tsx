@@ -53,11 +53,11 @@ const SCENE_ICONS: Record<SceneId, string> = {
   pine: "/favicon-pine.svg",
 }
 
-function sceneAttribution(scene: SceneId) {
+function sceneAttribution(scene: SceneId, t: ReturnType<typeof stringsFor>) {
   if (scene === "pond") {
     return (
       <>
-        锦鲤池塘来自{" "}
+        {t.creditKoi}
         <a className="hover:text-foreground" href="https://github.com/Ethan2258/monitor-theme-Glyphscape" target="_blank" rel="noreferrer">Glyphscape</a>
       </>
     )
@@ -65,14 +65,14 @@ function sceneAttribution(scene: SceneId) {
   if (scene === "bamboo" || scene === "plum" || scene === "pine") {
     return (
       <>
-        岁寒三友来自{" "}
+        {t.creditTrio}
         <a className="hover:text-foreground" href="https://github.com/52Lxcloud/monitor-winter-trio" target="_blank" rel="noreferrer">Winter Trio</a>
       </>
     )
   }
   return (
     <>
-      幽灵来自{" "}
+      {t.creditGhost}
       <a className="hover:text-foreground" href="https://github.com/Ethan2258/ascii-ghost" target="_blank" rel="noreferrer">ascii-ghost</a>
     </>
   )
@@ -502,13 +502,13 @@ export default function App() {
       <ErrorBoundary
         fallback={(retry) => (
           <div className="grid min-h-svh place-items-center p-6">
-            <EmptyState alert title="管理后台加载失败" action={{ label: "重试", onClick: retry }}>
-              请检查登录状态或刷新后重试。
+            <EmptyState alert title={t.adminLoadError} action={{ label: t.retry, onClick: retry }}>
+              {t.adminLoadHint}
             </EmptyState>
           </div>
         )}
       >
-        <Suspense fallback={<div className="grid min-h-svh place-items-center text-sm text-muted-foreground">加载中…</div>}>
+        <Suspense fallback={<div className="grid min-h-svh place-items-center text-sm text-muted-foreground">{t.loading}</div>}>
           <LazyAdmin />
         </Suspense>
       </ErrorBoundary>
@@ -518,7 +518,7 @@ export default function App() {
   if (!me || !config) return (
     <div className="relative isolate min-h-svh">
       <div className="relative grid min-h-svh place-items-center p-6 text-sm text-muted-foreground">
-        {meError ? <EmptyState alert title="状态页加载失败" action={{ label: "重试", onClick: loadMe }}>{meError}</EmptyState> : <span data-sky-avoid="">加载中…</span>}
+        {meError ? <EmptyState alert title={t.loadError} action={{ label: t.retry, onClick: loadMe }}>{meError}</EmptyState> : <span data-sky-avoid="">{t.loading}</span>}
       </div>
     </div>
   )
@@ -611,7 +611,7 @@ export default function App() {
       </div>
 
       <main ref={listRef} id="nodes" tabIndex={-1} className="mx-auto w-full max-w-[1320px] flex-1 scroll-mt-4 px-4 pb-10 outline-none sm:px-6">
-        {open === null && <h1 className="sr-only">{me.site_name || "Monitor"} · 节点列表</h1>}
+        {open === null && <h1 className="sr-only">{me.site_name || "Monitor"} · {t.nodeListAria}</h1>}
         <div key={open === null ? "list" : "detail"} className={cn("space-y-5", navigated && "route-main-enter")}>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
@@ -624,8 +624,8 @@ export default function App() {
                 key={selected.id}
                 fallback={(retry) => (
                   <div className="py-10">
-                    <EmptyState alert title="节点详情加载失败" action={{ label: "重试", onClick: retry }}>
-                      图表脚本加载失败或发生异常，请检查网络后重试。
+                    <EmptyState alert title={t.detailLoadError} action={{ label: t.retry, onClick: retry }}>
+                      {t.detailLoadHint}
                     </EmptyState>
                   </div>
                 )}
@@ -647,8 +647,8 @@ export default function App() {
             </Card>
           ) : (
             <div className="py-10">
-              <EmptyState icon={SearchIcon} title="找不到这个节点" action={{ label: "返回全部节点", onClick: () => go(null), icon: BackIcon }}>
-                它可能已被删除，或没有设为公开。
+              <EmptyState icon={SearchIcon} title={t.nodeNotFound} action={{ label: t.backToAllNodes, onClick: () => go(null), icon: BackIcon }}>
+                {t.nodeNotFoundHint}
               </EmptyState>
             </div>
           )
@@ -687,7 +687,7 @@ export default function App() {
         <p>
           <a className="hover:text-foreground" href="https://github.com/monitor-probe/monitor" target="_blank" rel="noreferrer">Monitor</a>
           <span className="mx-1.5 opacity-50">·</span>
-          {sceneAttribution(lastScene)}
+          {sceneAttribution(lastScene, t)}
         </p>
       </footer>
     </div>

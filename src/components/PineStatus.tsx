@@ -5,6 +5,7 @@ import { Flag, hasFlag } from "@/components/Flag"
 import type { Node } from "@/lib/api"
 import { bytes } from "@/lib/format"
 import { MID_MS, SLOW_MS } from "@/lib/latency"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 function usageTone(pctVal: number) {
@@ -168,8 +169,9 @@ export const PineStatus = memo(function PineStatus({
   const carriers = useFleetPingSummary(onlineIds, onlineIds.length > 0)
   const onlineRate = nodes.length > 0 ? Math.round((nodes.filter((n) => n.online).length / nodes.length) * 100) : 0
 
+  const { t } = useI18n()
   return (
-    <div className="flex min-w-0 flex-col items-center lg:items-end">
+    <div className="flex flex-col items-center lg:items-end">
       <div
         data-ink-dim=""
         className="flex w-full max-w-[39rem] flex-col justify-between gap-2.5 pt-0.5 lg:h-[20rem]"
@@ -177,17 +179,17 @@ export const PineStatus = memo(function PineStatus({
         {/* 1. Fleet resource waterlines: CPU · Memory · Disk */}
         <div className="flex items-start divide-x divide-border/75">
           <InkArcGauge
-            label="集群 CPU"
+            label={t.fleetCpu}
             percent={cpuAvg}
-            foot={totalCores > 0 ? `${totalCores} 核在线` : `${online.length} 台上报`}
+            foot={totalCores > 0 ? t.coresOnline(totalCores) : t.nodesReporting(online.length)}
           />
           <InkArcGauge
-            label="集群内存"
+            label={t.fleetMem}
             percent={memPct}
             foot={memTotal > 0 ? `${bytes(memUsed)} / ${bytes(memTotal)}` : "—"}
           />
           <InkArcGauge
-            label="集群硬盘"
+            label={t.fleetDisk}
             percent={diskPct}
             foot={diskTotal > 0 ? `${bytes(diskUsed)} / ${bytes(diskTotal)}` : "—"}
           />
@@ -199,14 +201,14 @@ export const PineStatus = memo(function PineStatus({
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1.5 py-2.5 text-xs">
             {carriers.length > 0 ? (
               <>
-                <span className="font-serif-ink shrink-0 tracking-wider text-muted-foreground">三网晴雨</span>
+                <span className="font-serif-ink shrink-0 tracking-wider text-muted-foreground">{t.carrierWeather}</span>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   {carriers.map((c) => (
                     <span key={c.name} className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <span className={cn("size-1.5 rounded-full", pingDotClass(c.medianMs))} aria-hidden />
                       <span className="font-serif-ink text-muted-foreground">{c.name}</span>
                       <span className={cn("tnum font-medium", pingTextClass(c.medianMs))}>
-                        {c.medianMs === null ? "超时" : `${Math.round(c.medianMs)} ms`}
+                        {c.medianMs === null ? t.timeout : `${Math.round(c.medianMs)} ms`}
                       </span>
                     </span>
                   ))}
@@ -214,16 +216,16 @@ export const PineStatus = memo(function PineStatus({
               </>
             ) : (
               <>
-                <span className="font-serif-ink shrink-0 tracking-wider text-muted-foreground">运行脉象</span>
+                <span className="font-serif-ink shrink-0 tracking-wider text-muted-foreground">{t.runtimePulse}</span>
                 <div className="tnum flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
                   <span>
-                    在线率 <span className="font-medium text-foreground">{onlineRate}%</span>
+                    {t.onlineRate} <span className="font-medium text-foreground">{onlineRate}%</span>
                   </span>
                   <span>
                     TCP <span className="font-medium text-foreground">{compactInt(tcpTotal)}</span>
                   </span>
                   <span>
-                    进程 <span className="font-medium text-foreground">{compactInt(procsTotal)}</span>
+                    {t.procsLabel} <span className="font-medium text-foreground">{compactInt(procsTotal)}</span>
                   </span>
                 </div>
               </>
@@ -235,8 +237,8 @@ export const PineStatus = memo(function PineStatus({
         {/* 3. Top 4 busiest nodes — clickable ink-bar rows */}
         <div className="flex flex-1 flex-col justify-center">
           <div className="mb-1.5 flex items-center justify-between px-1.5 text-[11px] text-muted-foreground">
-            <span className="font-serif-ink tracking-wider">负荷前沿</span>
-            <span className="tnum opacity-80">CPU · 内存</span>
+            <span className="font-serif-ink tracking-wider">{t.topLoad}</span>
+            <span className="tnum opacity-80">CPU · {t.memLabel}</span>
           </div>
           {topBusy.length > 0 ? (
             <ul className="space-y-1">
@@ -278,7 +280,7 @@ export const PineStatus = memo(function PineStatus({
                       <button
                         type="button"
                         onClick={() => onOpen(node.id)}
-                        data-tip={`查看 ${node.name} 详情`}
+                        data-tip={t.viewDetail(node.name)}
                         className="flex h-7 w-full cursor-pointer items-center gap-3 rounded-[4px] px-1.5 text-left transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                       >
                         {rowBody}
@@ -292,7 +294,7 @@ export const PineStatus = memo(function PineStatus({
             </ul>
           ) : (
             <p className="font-serif-ink py-6 text-center text-xs tracking-wider text-muted-foreground">
-              静候节点上报
+              {t.waitingNodes}
             </p>
           )}
         </div>
@@ -302,8 +304,8 @@ export const PineStatus = memo(function PineStatus({
       <div data-ink-dim="" className="mt-1.5 flex h-5 w-full max-w-[39rem] items-center justify-end gap-3 px-2 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span className="ink-seal text-[10px]" aria-hidden>松</span>
-          <span className="font-serif-ink tracking-wider">苍松态势</span>
-          <span className="tnum opacity-75">· {online.length} 台稳行</span>
+          <span className="font-serif-ink tracking-wider">{t.pineStatusTitle}</span>
+          <span className="tnum opacity-75">· {t.nodesSteady(online.length)}</span>
         </span>
       </div>
     </div>

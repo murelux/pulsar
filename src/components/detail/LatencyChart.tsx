@@ -2,6 +2,7 @@ import { memo, startTransition, useCallback, useEffect, useMemo, useState } from
 import { createPortal } from "react-dom"
 
 import { clockFor } from "@/lib/format"
+import { useI18n, type Strings } from "@/lib/i18n"
 import { axisWidth, CHART_MARGIN, isDense, niceAxis, PALETTE, pct, RING, timeAxis } from "./chart"
 import { Plot, type Row, type Series, type ValueAxis } from "./Plot"
 import { RangeControl, type Range } from "./RangeControl"
@@ -21,12 +22,12 @@ export type PingRow = { ts: number } & Record<string, number | [number, number] 
  * bucket that most needed explaining said nothing. A probe with no sample in
  * the bucket at all -- one slower than the bucket -- is a dash.
  */
-function figure(row: Row, key: string): string {
+function figure(row: Row, key: string, t: Strings): string {
   const id = key.slice(1)
   const v = row[key]
-  if (typeof v !== "number") return row[`t${id}`] === null ? "超时" : "—"
+  if (typeof v !== "number") return row[`t${id}`] === null ? t.timeout : "—"
   const loss = Number(row[`l${id}`] ?? 0)
-  return `${v < 1 ? "<1" : Math.round(v)} ms${loss > 0 ? ` · 丢 ${pct(loss)}` : ""}`
+  return `${v < 1 ? "<1" : Math.round(v)} ms${loss > 0 ? ` · ${t.lossShort} ${pct(loss)}` : ""}`
 }
 
 // With a space, as every other figure on the page prints its unit.
@@ -187,6 +188,7 @@ export const LatencyChart = memo(function LatencyChart({
   ], [probes, smooth, dense, style])
 
   // The hovered bucket: its time, then each probe in the order of the chips.
+  const { t } = useI18n()
   const names = useMemo(() => new Map(probes.map((p) => [p.id, p.name])), [probes])
   const tip = useCallback(
     (row: Row) => (
@@ -198,13 +200,13 @@ export const LatencyChart = memo(function LatencyChart({
           if (name === undefined) return null
           return (
             <div key={key} className="whitespace-nowrap" style={{ color: style(id).stroke }}>
-              {name} <span className="text-foreground">{figure(row, key)}</span>
+              {name} <span className="text-foreground">{figure(row, key, t)}</span>
             </div>
           )
         })}
       </>
     ),
-    [clock, keys, names, style],
+    [clock, keys, names, style, t],
   )
 
   const inset = useMemo(() => ({ left: CHART_MARGIN.left + axisWidth(narrow), right: CHART_MARGIN.right }), [narrow])
@@ -229,16 +231,16 @@ export const LatencyChart = memo(function LatencyChart({
             <button
               type="button"
               onClick={reset}
-              data-tip="重置缩放 (Esc)"
+              data-tip={t.resetZoomTip}
               className={`inline-flex min-h-6 items-center rounded-md border px-2 text-xs text-foreground hover:bg-muted ${RING}`}
             >
-              重置缩放
+              {t.resetZoom}
             </button>
           </span>,
           controls,
         )}
       <div className="min-h-0 flex-1 text-muted-foreground">
-        <Plot rows={drawn} time={time} value={yAxis} series={series} tip={tip} label="网络延迟" />
+        <Plot rows={drawn} time={time} value={yAxis} series={series} tip={tip} label={t.latencyLabel} />
       </div>
       {/* Drag either handle, or the window between them, to zoom into a
           stretch of the trend. Left off a phone, where a handle small enough

@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { useI18n } from "@/lib/i18n"
 
 import { RING } from "./chart"
 
@@ -145,6 +146,7 @@ export function RangeControl({ window, value, onChange, label, inset }: {
     </div>
   )
 
+  const { t } = useI18n()
   return (
     <div
       ref={track}
@@ -162,8 +164,8 @@ export function RangeControl({ window, value, onChange, label, inset }: {
         className={`absolute inset-y-0 bg-accent ${draft ? "cursor-grabbing" : "cursor-grab"}`}
         style={{ left: at(range[0]), right: `calc(100% - ${at(range[1])})` }}
       />
-      {handle("from", range[0], "缩放起点")}
-      {handle("to", range[1], "缩放终点")}
+      {handle("from", range[0], t.zoomStart)}
+      {handle("to", range[1], t.zoomEnd)}
     </div>
   )
 }

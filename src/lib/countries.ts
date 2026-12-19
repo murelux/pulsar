@@ -1,21 +1,21 @@
-// Built on first use. The short style is what gives 香港 rather than
-// 中国香港特别行政区; a browser without Intl.DisplayNames gets the code back.
-let names: Intl.DisplayNames | null | undefined
+// Built lazily per locale. The short style gives 香港 / Hong Kong rather than
+// the formal full name; a browser without Intl.DisplayNames gets the code back.
+const cache = new Map<string, Intl.DisplayNames | null>()
 
-/** The country's name as zh-CN writes it, or the code itself where the browser has none. */
-export function countryName(code: string): string {
+/** The country's localized short name, or the code itself where unavailable. */
+export function countryName(code: string, lang = "zh-CN"): string {
+  let names = cache.get(lang)
   if (names === undefined) {
     try {
-      names = new Intl.DisplayNames(["zh-CN"], { type: "region", style: "short" })
+      names = new Intl.DisplayNames([lang], { type: "region", style: "short" })
     } catch {
       names = null
     }
+    cache.set(lang, names)
   }
   try {
     return names?.of(code.toUpperCase()) ?? code
   } catch {
-    // `of` throws on anything that is not a region code, and the hub only checks
-    // the length of what an operator types.
     return code
   }
 }

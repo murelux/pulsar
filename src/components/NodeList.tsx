@@ -11,6 +11,7 @@ import type { Node } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import type { PrimaryCurrency, Rates } from "@/lib/cost"
 import { NO_FILTERS, STATUSES, type Filters, type Status } from "@/lib/filter"
+import { statusLabel, useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 // The table is 68 rem wide; below 1280 px it was cut off at its right edge, so
@@ -60,28 +61,29 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   view: View
   onView: (view: View) => void
 }) {
+  const { lang, t } = useI18n()
   const narrowed = filters.group !== null || filters.region !== null || filters.query.trim() !== "" || filters.status !== null
   // A state no node is in has nothing to show, and is left out -- unless it is
   // the one picked, which stays so it can be let go of.
   const states = STATUSES.filter(([key]) => counts[key] > 0 || filters.status === key)
   const tabs = [
-    [null, "全部", nodes.length] as const,
+    [null, t.all, nodes.length] as const,
     ...groups.map((g) => [g, g, nodes.filter((n) => n.group === g).length] as const),
-    ...(ungrouped && groups.length ? [["", "未分组", ungrouped] as const] : []),
+    ...(ungrouped && groups.length ? [["", t.ungrouped, ungrouped] as const] : []),
   ]
-  // A hub that has never filled in a price would otherwise show 免费 on every card.
+  // A hub that has never filled in a price would otherwise show free on every card.
   const priced = price && nodes.some((n) => n.price > 0)
   // Whether the cards keep a line for the operator's remark: on all of them if
   // any shown has one, so the rows line up, and on none otherwise.
   const remarks = shown.some((n) => n.public_remark)
   const wide = useWide()
-  const said = useSettled(shown.length === nodes.length ? `共 ${nodes.length} 台` : `显示 ${shown.length} / ${nodes.length} 台`)
+  const said = useSettled(shown.length === nodes.length ? t.totalNodes(nodes.length) : t.shownNodes(shown.length, nodes.length))
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <h2 className="flex items-baseline gap-2 text-base font-medium">
-          节点
+          {t.nodesHeading}
           <span className="tnum text-sm font-normal text-muted-foreground">
             {shown.length === nodes.length ? nodes.length : `${shown.length} / ${nodes.length}`}
           </span>
@@ -92,11 +94,11 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
             a hub without groups keeps the page it always had. There may be
             dozens: the strip scrolls within itself. */}
         {groups.length > 0 && (
-          <div role="group" aria-label="分组" className="flex max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-secondary/70 p-0.5">
+          <div role="group" aria-label={t.groupLabel} className="flex max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-secondary/70 p-0.5">
             {tabs.map(([value, label, count]) => (
               <button
                 // Group names are free text, so they carry a prefix no key of
-                // the 全部 tab can share.
+                // the All tab can share.
                 key={value === null ? "*" : `=${value}`}
                 aria-pressed={group === value}
                 onClick={() => onFilters({ ...filters, group: value, region: null })}
@@ -111,25 +113,25 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
             ))}
           </div>
         )}
-        {/* Active country filter chip, so a reader scrolled past the globe can
+        {/* Active country filter chip, so a reader scrolled past the hero can
             see and clear the region filter in place. */}
         {filters.region !== null && (
           <button
             type="button"
             onClick={() => onFilters({ ...filters, region: null })}
-            data-tip="清除地区筛选"
+            data-tip={t.clearRegionFilter}
             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-foreground/50 bg-secondary px-2.5 text-xs text-foreground transition-colors hover:border-foreground/70 max-sm:h-9 max-sm:px-3"
           >
             <Flag code={filters.region} named className="h-2.5 w-3.5 rounded-[2px]" />
-            {countryName(filters.region)}
+            {countryName(filters.region, lang)}
             <span className="ml-0.5 text-muted-foreground" aria-hidden>×</span>
           </button>
         )}
         {/* The chips grow to a fingertip's height on a phone; 28px is enough
             for a pointer, not for a thumb. */}
         {states.length > 0 && (
-          <div role="group" aria-label="状态" className="flex flex-wrap items-center gap-1.5">
-            {states.map(([key, label]) => {
+          <div role="group" aria-label={t.statusLabel} className="flex flex-wrap items-center gap-1.5">
+            {states.map(([key]) => {
               const on = filters.status === key
               return (
                 <button
@@ -144,7 +146,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
                   )}
                 >
                   <span className={cn("size-1.5 rounded-full", key === "offline" || key === "traffic" ? "bg-hot" : key === "expiring" ? "bg-warn" : "bg-muted-foreground")} />
-                  {label}
+                  {statusLabel(key, t)}
                   <span className="tnum">{counts[key]}</span>
                 </button>
               )
@@ -166,16 +168,16 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
 
       {nodes.length === 0 ? (
         <div className="py-10">
-          <EmptyState icon={ServerIcon} title="还没有节点">在 hub 后台添加节点并装好 agent，节点上报后会出现在这里。</EmptyState>
+          <EmptyState icon={ServerIcon} title={t.noNodes}>{t.noNodesHint}</EmptyState>
         </div>
       ) : shown.length === 0 ? (
         <div className="py-10">
           <EmptyState
             icon={SearchIcon}
-            title={filters.query.trim() ? `没有名称或备注含「${filters.query.trim()}」的节点` : "没有符合条件的节点"}
-            action={narrowed ? { label: "清除筛选", onClick: () => onFilters({ ...NO_FILTERS, sort: filters.sort }) } : undefined}
+            title={filters.query.trim() ? t.noMatchingSearch(filters.query.trim()) : t.noMatchingNodes}
+            action={narrowed ? { label: t.clearFilters, onClick: () => onFilters({ ...NO_FILTERS, sort: filters.sort }) } : undefined}
           >
-            {narrowed ? `换个关键词或筛选条件，或清除筛选看全部 ${nodes.length} 台。` : undefined}
+            {narrowed ? t.clearFiltersHint(nodes.length) : undefined}
           </EmptyState>
         </div>
       ) : view === "table" && wide ? (

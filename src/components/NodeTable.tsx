@@ -6,7 +6,8 @@ import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
 import { convert, convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
 import { TRAFFIC_WARN } from "@/lib/filter"
-import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, trafficBytes, uptime } from "@/lib/format"
+import { bytes, money, pct as formatPct, percent, rate, sinceSeen, trafficBytes } from "@/lib/format"
+import { cycleLabel, uptimeText, useI18n } from "@/lib/i18n"
 import { monthUsage } from "@/lib/traffic"
 import { cn } from "@/lib/utils"
 
@@ -50,22 +51,23 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }:
   primary: PrimaryCurrency
   onOpen: OpenNode
 }) {
+  const { t } = useI18n()
   const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
   return (
     <Card className="flex-col overflow-x-auto bg-card">
       {/* A table to a screen reader as well, so each figure is read with its
           column's name; drawn as a grid, which a <table> would not allow. */}
-      <div role="table" aria-label="节点列表" className={ping ? "min-w-[75rem]" : "min-w-[66rem]"}>
+      <div role="table" aria-label={t.nodeListAria} className={ping ? "min-w-[75rem]" : "min-w-[66rem]"}>
         <div role="row" className={cn(columns, "border-b px-5 py-2.5 text-xs text-muted-foreground")}>
-          <span role="columnheader">节点</span>
-          <span role="columnheader">状态</span>
+          <span role="columnheader">{t.colNode}</span>
+          <span role="columnheader">{t.colStatus}</span>
           <span role="columnheader">CPU</span>
-          <span role="columnheader">内存</span>
-          <span role="columnheader">硬盘</span>
-          <span role="columnheader">网速</span>
-          {ping && <span role="columnheader">延迟</span>}
-          <span role="columnheader">本期流量</span>
-          <span role="columnheader">{price ? "价格 · 剩余" : "到期"}</span>
+          <span role="columnheader">{t.colMem}</span>
+          <span role="columnheader">{t.colDisk}</span>
+          <span role="columnheader">{t.colSpeed}</span>
+          {ping && <span role="columnheader">{t.colLatency}</span>}
+          <span role="columnheader">{t.colPeriodTraffic}</span>
+          <span role="columnheader">{price ? t.colPriceRemain : t.colExpiry}</span>
         </div>
         {nodes.map((n) => (
           <Row key={n.id} n={n} price={price} ping={ping} rates={rates} primary={primary} onOpen={onOpen} />
@@ -87,6 +89,7 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
   primary: PrimaryCurrency
   onOpen: OpenNode
 }) {
+  const { t } = useI18n()
   const pick = (both: { cny: number; usd: number }) => {
     if (primary === "CNY") return money(both.cny, "CNY")
     if (primary === "USD") return money(both.usd, "USD")
@@ -100,7 +103,7 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
   const left = remaining(n, days)
   const worth = left === null ? null : convert(left, n.currency, rates)
   const code = n.currency.toUpperCase()
-  const billed = n.price > 0 && code !== primary && code !== "CNY" ? convert(n.price, code, rates) : null
+  const billed = n.price > 0 && code !== primary ? convert(n.price, code, rates) : null
   const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
   return (
     <div
@@ -129,16 +132,16 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
           </span>
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-          {n.public_remark || [n.virt !== "none" && n.virt, n.arch, n.cpu_cores ? `${n.cpu_cores} 核` : ""].filter(Boolean).join(" · ") || "等待首次上报"}
+          {n.public_remark || [n.virt !== "none" && n.virt, n.arch, n.cpu_cores ? t.cores(n.cpu_cores) : ""].filter(Boolean).join(" · ") || t.waitingFirstReport}
         </div>
       </div>
       <div role="cell" className="tnum min-w-0 text-xs">
         <div className="flex items-center gap-1.5">
           <span className={cn("size-1.5 shrink-0 rounded-full", n.online ? "bg-online" : deployed(n) ? "bg-offline" : "bg-muted-foreground/40")} />
-          {n.online ? "在线" : deployed(n) ? "离线" : "未接入"}
+          {n.online ? t.online : deployed(n) ? t.offline : t.undeployed}
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-          {n.online ? (m ? uptime(m.uptime) : "") : deployed(n) && sinceSeen(n) >= 60 ? uptime(sinceSeen(n)) : ""}
+          {n.online ? (m ? uptimeText(m.uptime, t) : "") : deployed(n) && sinceSeen(n) >= 60 ? uptimeText(sinceSeen(n), t) : ""}
         </div>
       </div>
       <div role="cell" className="min-w-0">
@@ -166,28 +169,28 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
           <Bar pct={percent(used, n.traffic_limit)} warn={TRAFFIC_WARN} foot={`${usedLabel} / ${trafficBytes(n.traffic_limit, n.traffic_base)}`} />
         ) : (
           <div className="tnum text-xs">
-            {usedLabel} <span className="text-muted-foreground">· {FOREVER}</span>
+            {usedLabel} <span className="text-muted-foreground">· {t.forever}</span>
           </div>
         )}
       </div>
       <div role="cell" className="tnum min-w-0 text-xs">
         {price && (
-          <div className="truncate" data-tip={billed ? `账单 ${money(n.price, code)}` : undefined}>
+          <div className="truncate" data-tip={billed ? t.billedTip(money(n.price, code)) : undefined}>
             {n.price > 0 ? (
               <>
                 {billed ? `≈${pick(billed)}` : money(n.price, code)}
-                <span className="text-muted-foreground"> / {cycle(n.billing_cycle)}</span>
+                <span className="text-muted-foreground"> / {cycleLabel(n.billing_cycle, t)}</span>
               </>
             ) : (
-              <span className="text-muted-foreground">免费</span>
+              <span className="text-muted-foreground">{t.free}</span>
             )}
           </div>
         )}
         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
           {/* In the plan's own currency where it has no rate, as the card shows it. */}
-          {price && left !== null ? `剩余 ${worth ? pick(worth) : money(left, code)} · ` : ""}
+          {price && left !== null ? `${t.remaining} ${worth ? pick(worth) : money(left, code)} · ` : ""}
           <span className={days !== null && days < 0 ? "text-hot" : days !== null && days <= 7 ? "text-warn" : undefined}>
-            {days === null ? "长期" : days < 0 ? `已过期 ${-days} 天` : days === 0 ? "今天到期" : `${days} 天到期`}
+            {days === null ? t.forever : days < 0 ? t.expiredDays(-days) : days === 0 ? t.expiresToday : t.expiresInDaysShort(days)}
           </span>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { useMemo } from "react"
 import { Flag } from "@/components/Flag"
 import type { Node } from "@/lib/api"
 import { countryName } from "@/lib/countries"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /**
@@ -14,6 +15,7 @@ export function RegionChips({ nodes, selected, onPick, className }: {
   onPick: (code: string | null) => void
   className?: string
 }) {
+  const { lang, t } = useI18n()
   const regions = useMemo(() => {
     const by = new Map<string, { code: string; count: number; online: number }>()
     for (const n of nodes) {
@@ -35,7 +37,7 @@ export function RegionChips({ nodes, selected, onPick, className }: {
   return (
     <div
       role="group"
-      aria-label="地区筛选"
+      aria-label={t.regionFilter}
       className={cn(
         "flex flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:px-4",
         className,
@@ -43,12 +45,12 @@ export function RegionChips({ nodes, selected, onPick, className }: {
     >
       {regions.map((r) => {
         const on = r.code === selected
-        const name = countryName(r.code)
+        const name = countryName(r.code, lang)
         return (
           <button
             key={r.code}
             aria-pressed={on}
-            data-tip={`${name} · ${r.count} 台${r.online < r.count ? `，${r.online} 在线` : ""}`}
+            data-tip={t.regionTip(name, r.count, r.online)}
             onClick={() => onPick(on ? null : r.code)}
             className={cn(chip, on && "border-marker/60 bg-marker/[0.08] text-foreground")}
           >

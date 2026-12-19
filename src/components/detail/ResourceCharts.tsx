@@ -2,6 +2,7 @@ import { memo, useMemo, useState, type PointerEvent } from "react"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { axisBytes, bytes, clockFor, rate } from "@/lib/format"
+import { useI18n, type Strings } from "@/lib/i18n"
 import { axisWidth, CHART_MARGIN, decimalAxis, isDense, keepTogether, Panel, pct, ReadoutLine, timeAxis, unitTick } from "./chart"
 import { Plot, type Row, type Series, type TimeAxis, type ValueAxis } from "./Plot"
 
@@ -12,8 +13,6 @@ import { Plot, type Row, type Series, type TimeAxis, type ValueAxis } from "./Pl
 // marked under the cursor: its dot sat on the band's edge with nothing in the
 // readout to say what it was.
 const band = (key: string, color: string): Series => ({ kind: "band", key, fill: color, fillOpacity: 0.12, stroke: color, strokeOpacity: 0.3 })
-
-const NET_KEYS = [{ label: "下行", color: "var(--color-rx)" }, { label: "上行", color: "var(--color-tx)" }]
 
 // The panels share one cursor: their widths are unified so that a CPU spike
 // and the network burst behind it sit at the same x, and the cursor in each
@@ -26,35 +25,35 @@ const syncOf = (narrow: boolean) => (narrow ? undefined : SYNC)
 // which is what the line draws, and its peaks where they fit beside them. A row
 // the gaps put in carries no values.
 const num = (v: unknown) => (typeof v === "number" ? v : undefined)
-const cpuText = (r: Row) => {
+const cpuText = (t: Strings) => (r: Row) => {
   const cpu = num(r.cpu)
-  if (cpu === undefined) return "无数据"
+  if (cpu === undefined) return t.noData
   const top = num(r.cpu_max)
-  return `CPU ${pct(cpu.toFixed(1))}${top === undefined ? "" : ` · 峰值 ${pct(top.toFixed(1))}`}`
+  return `CPU ${pct(cpu.toFixed(1))}${top === undefined ? "" : ` · ${t.peak} ${pct(top.toFixed(1))}`}`
 }
-const memText = (r: Row) => {
+const memText = (t: Strings) => (r: Row) => {
   const used = num(r.mem_used)
-  if (used === undefined) return "无数据"
+  if (used === undefined) return t.noData
   const swap = num(r.swap_used)
-  return `内存 ${bytes(used)}${swap === undefined ? "" : ` · Swap ${bytes(swap)}`}`
+  return `${t.memLabel} ${bytes(used)}${swap === undefined ? "" : ` · Swap ${bytes(swap)}`}`
 }
-const memTextNoSwap = (r: Row) => {
+const memTextNoSwap = (t: Strings) => (r: Row) => {
   const used = num(r.mem_used)
-  return used === undefined ? "无数据" : `内存 ${bytes(used)}`
+  return used === undefined ? t.noData : `${t.memLabel} ${bytes(used)}`
 }
 // The hub's figures rather than the drawn ones, which are lifted to the axis floor.
-const netText = (r: Row) => {
+const netText = (t: Strings) => (r: Row) => {
   const rx = num(r.net_rx)
   const tx = num(r.net_tx)
-  return rx === undefined || tx === undefined ? "无数据" : `网络 ↓ ${rate(rx)} ↑ ${rate(tx)}`
+  return rx === undefined || tx === undefined ? t.noData : `${t.network} ↓ ${rate(rx)} ↑ ${rate(tx)}`
 }
-const diskText = (r: Row) => {
+const diskText = (t: Strings) => (r: Row) => {
   const used = num(r.disk_used)
-  return used === undefined ? "无数据" : `硬盘 ${bytes(used)}`
+  return used === undefined ? t.noData : `${t.diskLabel} ${bytes(used)}`
 }
-const countText = (r: Row) => {
+const countText = (t: Strings) => (r: Row) => {
   const [tcp, udp, procs] = [num(r.tcp), num(r.udp), num(r.procs)]
-  return tcp === undefined && procs === undefined ? "无数据" : `TCP ${tcp ?? "—"} · UDP ${udp ?? "—"} · 进程 ${procs ?? "—"}`
+  return tcp === undefined && procs === undefined ? t.noData : `TCP ${tcp ?? "—"} · UDP ${udp ?? "—"} · ${t.procsLabel} ${procs ?? "—"}`
 }
 
 const countTick = (v: number) => (v % 1 ? v.toFixed(1) : String(v))
@@ -164,13 +163,14 @@ const UptimeStrip = memo(function UptimeStrip({ availability, hours, narrow }: {
     const box = e.currentTarget.getBoundingClientRect()
     return Math.min(slices.length - 1, Math.max(0, Math.floor(((e.clientX - box.left) / box.width) * slices.length)))
   }
+  const { t } = useI18n()
   return (
     <div className="lg:col-span-2">
       <h3 className="mb-2 flex h-5 items-center justify-between gap-3 text-xs leading-4 font-medium text-muted-foreground">
-        <span className="shrink-0">在线率</span>
+        <span className="shrink-0">{t.availability}</span>
         {shown ? (
           <span className="tnum truncate text-foreground">
-            {clock(shown.from)} – {clock(shown.to)} · {shown.up === null ? "无记录" : share(shown.up)}
+            {clock(shown.from)} – {clock(shown.to)} · {shown.up === null ? t.noRecord : share(shown.up)}
           </span>
         ) : (
           <span className={`tnum ${availability.up < 0.99 ? "text-warn" : ""}`}>
@@ -220,29 +220,25 @@ const UptimeStrip = memo(function UptimeStrip({ availability, hours, narrow }: {
  * get lost.
  */
 const CpuPanel = memo(function CpuPanel({ d }: { d: Draw }) {
-  const [readout, onActive, said] = useReadout(d, cpuText)
+  const { t } = useI18n()
+  const fmt = useMemo(() => cpuText(t), [t])
+  const [readout, onActive, said] = useReadout(d, fmt)
   const value = useMemo(() => valueAxis(d.axes.cpu, percentTick, d.narrow), [d.axes.cpu, d.narrow])
   const series = useMemo((): Series[] => [
     band("cpu_band", "var(--color-ink)"),
     { kind: "line", key: "cpu", stroke: "var(--color-ink)", solo: d.solo.has("cpu") },
   ], [d.solo])
   return (
-    <Panel title={d.peak.cpu === null ? "CPU" : `CPU · 峰值 ${pct(d.peak.cpu.toFixed(1))}`} readout={readout} announce said={said}>
-      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} focusable onActive={onActive} label="CPU 使用率，左右方向键查看各时段" />
+    <Panel title={d.peak.cpu === null ? "CPU" : `CPU · ${t.peak} ${pct(d.peak.cpu.toFixed(1))}`} readout={readout} announce said={said}>
+      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} focusable onActive={onActive} label="CPU" />
     </Panel>
   )
 })
 
-/**
- * The axis is anchored on the machine's memory, so the line's height is the
- * fraction in use whatever range is picked. Tracking the window's own maximum
- * puts 127 MB of a 457 MB box at the top of the panel. The top is the memory
- * rounded up to the next gridline, so the ticks are whole sizes, all in one
- * unit; the exact size is in the title. Swap is a line across the same panel:
- * it matters when memory is short, which is where the two are read together.
- */
 const MemoryPanel = memo(function MemoryPanel({ d }: { d: Draw }) {
-  const [readout, onActive] = useReadout(d, d.has.swap ? memText : memTextNoSwap)
+  const { t } = useI18n()
+  const fmt = useMemo(() => (d.has.swap ? memText(t) : memTextNoSwap(t)), [d.has.swap, t])
+  const [readout, onActive] = useReadout(d, fmt)
   const value = useMemo(() => valueAxis(d.axes.mem, unitTick(d.axes.mem.domain[1]), d.narrow), [d.axes.mem, d.narrow])
   const dash = d.dense ? undefined : "5 3"
   const series = useMemo((): Series[] => [
@@ -251,32 +247,23 @@ const MemoryPanel = memo(function MemoryPanel({ d }: { d: Draw }) {
   ], [d.solo, d.has.swap, dash])
   return (
     <Panel
-      title={`内存 · ${bytes(d.memTotal)}${d.has.swap ? ` · Swap ${bytes(d.swapTotal)}` : ""}`}
+      title={`${t.memLabel} · ${bytes(d.memTotal)}${d.has.swap ? ` · Swap ${bytes(d.swapTotal)}` : ""}`}
       keys={d.has.swap ? [
-        { label: "内存", color: "var(--color-chart-1)" },
+        { label: t.memLabel, color: "var(--color-chart-1)" },
         { label: "Swap", color: "var(--color-chart-3)", dash },
       ] : undefined}
       readout={readout}
     >
-      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="内存用量" />
+      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t.memLabel} />
     </Panel>
   )
 })
 
-/**
- * A rate has no total to be a fraction of, and its range spans orders of
- * magnitude: a week of one node runs from 0.2 KB/s idle to bursts of 70 MB/s.
- * Fitted to the bursts, a linear axis would draw the median minute less than a
- * pixel above the floor on seven of nine nodes at the day window, so this one
- * is logarithmic, each tenfold step the same height.
- *
- * The line is the bucket's mean, so it integrates to the traffic totals, and a
- * 15-second speed test averaged over its minute draws at a quarter of the rate
- * it ran at. The band behind it reaches the highest rate measured within the
- * bucket. Its lower edge lies under the line.
- */
 const NetworkPanel = memo(function NetworkPanel({ d }: { d: Draw }) {
-  const [readout, onActive] = useReadout(d, netText)
+  const { t } = useI18n()
+  const fmt = useMemo(() => netText(t), [t])
+  const [readout, onActive] = useReadout(d, fmt)
+  const netKeys = useMemo(() => [{ label: t.down, color: "var(--color-rx)" }, { label: t.up, color: "var(--color-tx)" }], [t])
   // "/s" left off on a phone, where the axis is narrower and the title's peak
   // already says it is a rate.
   const value = useMemo(() => valueAxis(d.axes.rate, d.narrow ? rateTickNarrow : rateTick, d.narrow, "log"), [d.axes.rate, d.narrow])
@@ -288,19 +275,16 @@ const NetworkPanel = memo(function NetworkPanel({ d }: { d: Draw }) {
     { kind: "line", key: "tx", stroke: "var(--color-tx)", solo: d.solo.has("tx") },
   ], [d.solo])
   return (
-    <Panel title={d.peak.net ? `网络 · 峰值 ↓ ${rate(d.peak.net.rx)} ↑ ${rate(d.peak.net.tx)}` : "网络"} keys={NET_KEYS} readout={readout}>
-      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="网络速率" />
+    <Panel title={d.peak.net ? `${t.network} · ${t.peak} ↓ ${rate(d.peak.net.rx)} ↑ ${rate(d.peak.net.tx)}` : t.network} keys={netKeys} readout={readout}>
+      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t.network} />
     </Panel>
   )
 })
 
-/**
- * The disk it is filling, for the same reason as memory: a node using 2.7 % of
- * its disk draws along the top of the panel when the axis tracks the window's
- * own maximum.
- */
 const DiskPanel = memo(function DiskPanel({ d }: { d: Draw }) {
-  const [readout, onActive] = useReadout(d, diskText)
+  const { t } = useI18n()
+  const fmt = useMemo(() => diskText(t), [t])
+  const [readout, onActive] = useReadout(d, fmt)
   const value = useMemo(() => {
     const disk = decimalAxis(d.diskTotal)
     return valueAxis(disk, unitTick(disk.domain[1]), d.narrow)
@@ -309,15 +293,17 @@ const DiskPanel = memo(function DiskPanel({ d }: { d: Draw }) {
     { kind: "area", key: "disk_used", stroke: "var(--color-chart-4)", fillOpacity: 0.15, solo: d.solo.has("disk_used") },
   ], [d.solo])
   return (
-    <Panel title={`硬盘 · ${bytes(d.diskTotal)}`} readout={readout}>
-      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="硬盘用量" />
+    <Panel title={`${t.diskLabel} · ${bytes(d.diskTotal)}`} readout={readout}>
+      <Plot rows={d.rows} time={d.time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t.diskLabel} />
     </Panel>
   )
 })
 
 /** Open sockets and running processes, each bucket's average. Only a hub that keeps them in history has this panel. */
 const CountsPanel = memo(function CountsPanel({ d }: { d: Draw }) {
-  const [readout, onActive] = useReadout(d, countText)
+  const { t } = useI18n()
+  const fmt = useMemo(() => countText(t), [t])
+  const [readout, onActive] = useReadout(d, fmt)
   const spans = lastSpans(d)
   const { time, dense } = across(d, spans)
   const udp = dense ? undefined : "5 3"
@@ -331,15 +317,15 @@ const CountsPanel = memo(function CountsPanel({ d }: { d: Draw }) {
   return (
     <div className={spans ? "min-w-0 lg:col-span-2" : "min-w-0"}>
       <Panel
-        title="连接与进程"
+        title={t.connsAndProcs}
         keys={[
           { label: "TCP", color: "var(--color-chart-1)" },
           { label: "UDP", color: "var(--color-chart-3)", dash: udp },
-          { label: "进程", color: "var(--color-ink)", dash: procs },
+          { label: t.procsLabel, color: "var(--color-ink)", dash: procs },
         ]}
         readout={readout}
       >
-        <Plot rows={d.rows} time={time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label="连接数与进程数" />
+        <Plot rows={d.rows} time={time} value={value} series={series} sync={syncOf(d.narrow)} onActive={onActive} label={t.connsAndProcs} />
       </Panel>
     </div>
   )

@@ -4,6 +4,7 @@ import { ChoiceMenu } from "@/components/ChoiceMenu"
 import { GridIcon, RowsIcon, SearchIcon, SortIcon } from "@/components/icons"
 
 import { SORTS, type SortKey } from "@/lib/filter"
+import { sortLabel, useI18n } from "@/lib/i18n"
 
 // One look for both controls, at the height of the group tabs beside them.
 const FIELD =
@@ -46,12 +47,13 @@ export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onVie
     addEventListener("keydown", onKey)
     return () => removeEventListener("keydown", onKey)
   }, [])
-  const sorts = SORTS.filter(([key]) => ping || key !== "ping").map(([value, label]) => ({ value, label }))
+  const { t } = useI18n()
+  const sorts = SORTS.filter(([key]) => ping || key !== "ping").map(([value]) => ({ value, label: sortLabel(value, t) }))
   const current = sorts.find((s) => s.value === sort)?.label ?? sorts[0].label
   return (
     <div className="flex w-full items-center gap-2 sm:w-auto xl:ml-auto">
       <label className="group/search relative min-w-0 flex-1 sm:flex-initial">
-        <span className="sr-only">搜索节点</span>
+        <span className="sr-only">{t.searchNodes}</span>
         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
           ref={inputRef}
@@ -66,14 +68,14 @@ export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onVie
             if (query) onQuery("")
             else inputRef.current?.blur()
           }}
-          placeholder="搜索"
+          placeholder={t.searchPlaceholder}
           className={`${FIELD} w-full pr-7 pl-8 placeholder:text-muted-foreground sm:w-44`}
         />
         {query ? (
           <button
             type="button"
-            aria-label="清除搜索"
-            data-tip="清除 (Esc)"
+            aria-label={t.clearSearch}
+            data-tip={t.clearEsc}
             onClick={() => {
               onQuery("")
               inputRef.current?.focus()
@@ -92,8 +94,8 @@ export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onVie
         )}
       </label>
       <ChoiceMenu
-        label="排序方式"
-        title={`排序：${current}`}
+        label={t.sortBy}
+        title={t.sortTitle(current)}
         value={sort}
         items={sorts}
         onPick={(next) => onSort(next)}
@@ -104,8 +106,8 @@ export function Toolbar({ query, sort, view, ping = true, onQuery, onSort, onVie
       </ChoiceMenu>
       {/* Cards or a table. The table needs a laptop's width to be worth it, so a
           phone is not offered it. */}
-      <div role="group" aria-label="显示方式" className="hidden h-[34px] items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 xl:flex">
-        {([["cards", "卡片", GridIcon], ["table", "列表", RowsIcon]] as const).map(([value, label, Icon]) => (
+      <div role="group" aria-label={t.viewMode} className="hidden h-[34px] items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 xl:flex">
+        {([["cards", t.viewCards, GridIcon], ["table", t.viewTable, RowsIcon]] as const).map(([value, label, Icon]) => (
           <button
             key={value}
             data-tip={label}

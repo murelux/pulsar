@@ -1,4 +1,5 @@
 import { countryName } from "@/lib/countries"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 import CODES from "virtual:flag-codes"
@@ -16,10 +17,11 @@ const HAVE = new Set(CODES.split(" "))
  * which the flag then need not repeat.
  */
 export function Flag({ code, className, named = false }: { code: string; className?: string; named?: boolean }) {
+  const { lang } = useI18n()
   const upper = code.toUpperCase()
   if (!HAVE.has(upper)) return null
   const src = `/flags/${upper}.svg`
-  const name = named ? undefined : countryName(upper)
+  const name = named ? undefined : countryName(upper, lang)
   return (
     <img
       src={src}

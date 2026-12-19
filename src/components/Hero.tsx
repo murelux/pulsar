@@ -169,19 +169,19 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
           <span className={cn("size-2 rounded-full", offline.length ? "bg-hot" : "bg-online")} />
           <span>
             <span className="tnum text-foreground">{online.length}</span>
-            <span className="tnum"> / {nodes.length}</span> 台在线
-            {offline.length > 0 && <span className="text-hot"> · {offline.length} 台离线</span>}
+            <span className="tnum">{t.onlineUnit(nodes.length)}</span>
+            {offline.length > 0 && <span className="text-hot"> · {t.offlineCount(offline.length)}</span>}
           </span>
         </span>
         {busiest?.metrics && (
           <span className="flex min-w-0 max-w-full items-baseline gap-1">
-            <span className="shrink-0">CPU 最高</span>
+            <span className="shrink-0">{t.topCpu}</span>
             {onOpen ? (
               <button
                 type="button"
                 onClick={() => onOpen(busiest.id)}
                 className="min-w-0 max-w-[16rem] cursor-pointer truncate text-foreground underline-offset-4 hover:underline"
-                data-tip={`查看 ${busiest.name} 详情`}
+                data-tip={t.viewDetail(busiest.name)}
               >
                 {busiest.name}
               </button>
@@ -195,13 +195,13 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
 
       <div className="mt-5 flex flex-wrap gap-x-12 gap-y-4 sm:mt-7">
         {[
-          { label: "下行", value: dayRx, Icon: InIcon, tone: "text-rx" },
-          { label: "上行", value: dayTx, Icon: OutIcon, tone: "text-tx" },
-        ].map(({ label, value, Icon, tone }) => (
-          <div key={label}>
+          { key: "down", label: t.todayDown, value: dayRx, Icon: InIcon, tone: "text-rx" },
+          { key: "up", label: t.todayUp, value: dayTx, Icon: OutIcon, tone: "text-tx" },
+        ].map(({ key, label, value, Icon, tone }) => (
+          <div key={key}>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Icon className={cn("size-3.5", tone)} />
-              今日{label}
+              {label}
             </div>
             <RollingFigure
               value={value}
@@ -212,7 +212,7 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
         ))}
       </div>
       <p className="tnum mt-3 text-xs text-muted-foreground">
-        累计 ↓{trafficBytes(totalRx, trafficBase)} · ↑{trafficBytes(totalTx, trafficBase)}
+        {t.totalPrefix} ↓{trafficBytes(totalRx, trafficBase)} · ↑{trafficBytes(totalTx, trafficBase)}
       </p>
 
       {/* Tighter on a phone, where the overview, the globe and the chips all
@@ -244,7 +244,7 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
               type="button"
               onClick={() => onOpen(next.node.id)}
               className="block max-w-full cursor-pointer truncate text-left underline-offset-4 hover:underline"
-              data-tip={`查看 ${next.node.name} 详情`}
+              data-tip={t.viewDetail(next.node.name)}
             >
               {next.node.name}
             </button>
@@ -257,11 +257,11 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
       {cost && (spend.count > 0 || left.count > 0) && (
         <p className="tnum mt-5 text-[11px] text-muted-foreground">
           {pairRate !== null
-            ? `汇率 1 ${primary} = ${pairRate >= 1 ? pairRate.toFixed(4) : pairRate.toFixed(5)} ${secondary} · `
-            : "汇率 "}
-          {rates.live ? `${rates.date.slice(5)} 更新` : "参考值，未取到当日汇率"}
+            ? `${t.ratePrefix} 1 ${primary} = ${pairRate >= 1 ? pairRate.toFixed(4) : pairRate.toFixed(5)} ${secondary} · `
+            : `${t.ratePrefix} `}
+          {rates.live ? t.rateUpdated(rates.date.slice(5)) : t.rateFallback}
           {[...new Set([...spend.missing, ...left.missing])].length > 0 &&
-            ` · ${[...new Set([...spend.missing, ...left.missing])].join("、")} 无汇率，未计入`}
+            ` · ${t.rateMissing([...new Set([...spend.missing, ...left.missing])].join(", "))}`}
         </p>
       )}
       {showChips && <RegionChips nodes={scope} selected={region} onPick={onRegion} className="mt-5" />}
@@ -296,6 +296,7 @@ export const Hero = memo(function Hero({
   primary: PrimaryCurrency
   secondary: PrimaryCurrency
 }) {
+  const { t } = useI18n()
   const hasCountries = scope.some((n) => n.country)
   const showChips = globe && hasCountries
 
@@ -309,7 +310,7 @@ export const Hero = memo(function Hero({
     )
     return (
       <section
-        aria-label="概览"
+        aria-label={t.overviewLabel}
         className="relative mx-auto grid w-full max-w-[1320px] items-start gap-x-8 gap-y-6 px-4 pt-4 pb-8 sm:px-6 sm:pb-12 lg:grid-cols-[minmax(0,1.15fr)_minmax(25rem,0.85fr)] lg:pt-6 lg:pb-12 lg:max-xl:min-h-[31rem] xl:min-h-[26.25rem] xl:gap-x-10"
       >
         {summary ? (
@@ -342,7 +343,7 @@ export const Hero = memo(function Hero({
   if (!summary && !showChips) return <div className="h-24" />
   return (
     <section
-      aria-label="概览"
+      aria-label={t.overviewLabel}
       className="relative mx-auto w-full max-w-[1320px] px-4 pt-4 pb-8 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 [.tall-scene_&]:sm:pb-20 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-28"
     >
       {summary ? (

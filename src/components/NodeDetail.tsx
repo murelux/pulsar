@@ -17,7 +17,7 @@ import {
   type ProbeCarrier,
 } from "@/lib/latency"
 import { convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
-import { cycleLabel, useI18n } from "@/lib/i18n"
+import { carrierText, cycleLabel, trafficModeLabel, useI18n, windowLabel } from "@/lib/i18n"
 import {
   axisTop, bytes, despike, quarters, rollingMean, cpuName, money, osName, pair,
   RATE_FLOOR, sinceSeen, snugRateAxis, trafficBytes, windows, withGaps,
@@ -460,6 +460,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
   }, [floorKey])
   const minHeight = floor.key === floorKey ? floor.height : 0
 
+  const { t } = useI18n()
   const m = node.metrics
   // One series per probe that reported, labelled from the names the samples
   // arrived with. Memoised, as are the ones below: the node prop changes every
@@ -479,13 +480,13 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
           // `Math.round` would render 0.28% and 0.00% as the same badge, and the
           // absence of a badge denotes no loss.
           const loss = data?.loss?.[id] ?? 0
-          const name = data?.probes?.[id] ?? `探测 ${id}`
+          const name = data?.probes?.[id] ?? t.probeFallback(id)
           const target = data?.probe_targets?.[id]
           const meta = parseProbeMeta(name)
           return { id, name, target, proto: meta.protocol, carrier: meta.carrier, region: meta.region, points, loss }
         })
         .filter((s) => s.points.length > 0 && s.proto !== "udp"),
-    [data],
+    [data, t],
   )
   const presentCarriers = useMemo(() => {
     const order: ProbeCarrier[] = ["电信", "联通", "移动"]
@@ -754,7 +755,6 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
   // charts; fresh charts render at full opacity right away with no double-fade.
   const dim = !!data && stale
 
-  const { t } = useI18n()
   const days = daysLeft(node)
   const worth = price ? remaining(node, days) : null
   const primaryMoney = (amount: number) => {
@@ -815,7 +815,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
               : null
           }
         />
-        <Fact label="主机名 / 地址" value={parts(node.hostname, node.ip)} />
+        <Fact label={t.hostIp} value={parts(node.hostname, node.ip)} />
       </Facts>
       <div className="min-w-0 space-y-6">
       <Facts title={t.traffic}>
@@ -826,7 +826,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
             node.traffic_limit > 0
               ? pair(used, node.traffic_limit, node.traffic_base)
               : `${trafficBytes(used, node.traffic_base)} · ${t.forever}`,
-            node.traffic_limit > 0 ? (TRAFFIC_MODES[node.traffic_mode] ?? "") : "",
+            node.traffic_limit > 0 ? trafficModeLabel(node.traffic_mode, t) : "",
           ].filter(Boolean).join(" · ")}
         />
         <Fact label={t.totalTraffic} value={`↓ ${trafficBytes(node.total_rx, node.traffic_base)} · ↑ ${trafficBytes(node.total_tx, node.traffic_base)}`} />
@@ -854,7 +854,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
 
       {node.remark && (
         <div className="rounded-md bg-muted px-3 py-2 text-sm">
-          <div className="mb-0.5 text-xs text-muted-foreground">私有备注 · 仅登录后可见</div>
+          <div className="mb-0.5 text-xs text-muted-foreground">{t.privateRemark}</div>
           <p className="break-words whitespace-pre-wrap">{node.remark}</p>
         </div>
       )}
@@ -865,15 +865,15 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
           one control wrapped onto a second line. */}
       <div ref={area} id="node-charts" className="space-y-3 scroll-mt-4 border-t pt-3">
         {/* The charts' panels are headed h3, under this; the facts above are h2. */}
-        <h2 className="sr-only">图表</h2>
+        <h2 className="sr-only">{t.chartsLabel}</h2>
         {/* A tablist as the pattern has it: one tab stop, the arrows, Home and
             End moving between the tabs and choosing as they go. */}
         <div
           role="tablist"
-          aria-label="图表"
+          aria-label={t.chartsLabel}
           className="flex gap-5 border-b"
           onKeyDown={(e) => {
-            const at = TABS.findIndex((t) => t.key === tab)
+            const at = TABS.findIndex((item) => item.key === tab)
             const to =
               e.key === "ArrowRight" ? (at + 1) % TABS.length
               : e.key === "ArrowLeft" ? (at + TABS.length - 1) % TABS.length
@@ -888,30 +888,30 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
             document.getElementById(`node-tab-${TABS[to].key}`)?.focus({ preventScroll: true })
           }}
         >
-          {TABS.map((t) => (
+          {TABS.map((item) => (
             <button
-              key={t.key}
-              id={`node-tab-${t.key}`}
+              key={item.key}
+              id={`node-tab-${item.key}`}
               type="button"
               role="tab"
-              aria-selected={tab === t.key}
+              aria-selected={tab === item.key}
               aria-controls="node-tabpanel"
-              tabIndex={tab === t.key ? 0 : -1}
-              onClick={() => setTab(t.key)}
+              tabIndex={tab === item.key ? 0 : -1}
+              onClick={() => setTab(item.key)}
               className={`-mb-px inline-flex min-h-9 items-center border-b-2 px-0.5 text-sm transition-colors sm:min-h-8 ${RING} ${
-                tab === t.key
+                tab === item.key
                   ? "border-foreground font-medium text-foreground"
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              {t.label}
+              {item.key === "resources" ? t.tabResources : t.tabLatency}
             </button>
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {/* Seven equal columns on a phone, so 1 年 does not drop to a row of
+          {/* Seven equal columns on a phone, so 1y does not drop to a row of
               its own; spaced pills above it. */}
-          <div role="group" aria-label="时间范围" className="grid w-full grid-cols-7 gap-0.5 sm:flex sm:w-auto sm:flex-wrap sm:gap-1">
+          <div role="group" aria-label={t.timeRangeLabel} className="grid w-full grid-cols-7 gap-0.5 sm:flex sm:w-auto sm:flex-wrap sm:gap-1">
             {ranges.map((r) => (
               <button
                 key={r.hours}
@@ -924,12 +924,12 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                     : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 }`}
               >
-                {r.label}
+                {windowLabel(r.hours, t)}
               </button>
             ))}
           </div>
           {tab === "latency" && hasCarrierToggle && (
-            <div role="group" aria-label="运营商" className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 sm:h-7">
+            <div role="group" aria-label={t.carrierLabel} className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 sm:h-7">
               {presentCarriers.map((carrier) => {
                 const on = effectiveCarrier === carrier
                 return (
@@ -944,7 +944,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {carrier}
+                    {carrierText(carrier, t)}
                   </button>
                 )
               })}
@@ -952,7 +952,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
           )}
           {tab === "latency" && (
             <label
-              data-tip="滤掉偶发的单点尖峰"
+              data-tip={t.despikeTip}
               className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground sm:min-h-7 ${RING}`}
             >
               <input
@@ -960,7 +960,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                 checked={smooth}
                 onChange={(e) => setSmooth(e.target.checked)}
               />
-              <span>削峰</span>
+              <span>{t.despike}</span>
             </label>
           )}
           {/* The latency chart's zoom, when there is one: its span and the
@@ -996,23 +996,23 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
           <div aria-busy={dim} className={`transition-opacity duration-300 ${dim ? "opacity-60" : ""}`}>
             {failed ? (
               <Placeholder className={LATENCY_HEIGHT} tone="error">
-                <span>读取历史数据失败：{failed}</span>
+                <span>{t.historyError(failed)}</span>
                 <button
                   type="button"
                   className={`rounded-md border px-2.5 py-1 text-xs text-foreground hover:bg-muted ${RING}`}
                   onClick={() => setAttempts((a) => ({ ...a, [tab]: a[tab] + 1 }))}
                 >
-                  重试
+                  {t.retry}
                 </button>
               </Placeholder>
             ) : tab === "latency" ? (
               pingSeries.length === 0 ? (
-                <Placeholder className={LATENCY_HEIGHT}>这段时间没有延迟数据</Placeholder>
+                <Placeholder className={LATENCY_HEIGHT}>{t.noLatencyData}</Placeholder>
               ) : (
                 <div className="space-y-3">
                   <div className={`w-full text-muted-foreground ${LATENCY_HEIGHT}`}>
                     {shownProbes.length === 0 ? (
-                      <Placeholder className="h-full">没有选中任何探测</Placeholder>
+                      <Placeholder className="h-full">{t.noSelectedProbes}</Placeholder>
                     ) : (
                       <LatencyChart
                         // A new node or range starts unzoomed.
@@ -1058,7 +1058,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                                 half its packets draws like a healthy one. */}
                             {s.loss > 0 && (
                               <span className="tnum text-muted-foreground">
-                                丢 {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
+                                {t.lossShort} {pct(s.loss < 1 ? "<1" : Math.round(s.loss))}
                               </span>
                             )}
                           </button>
@@ -1070,7 +1070,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                   {rankedProbes.length > 0 && (
                     <div className="space-y-2 border-t border-dashed pt-3">
                       <h3 className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">
-                        ms 排序
+                        {t.msRanking}
                       </h3>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
                         {rankedProbes.map((item, idx) => {
@@ -1086,7 +1086,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                             item.latest === undefined
                               ? "—"
                               : item.latest === null
-                                ? "超时"
+                                ? t.timeout
                                 : item.latest < 1
                                   ? "<1 ms"
                                   : `${Math.round(item.latest)} ms`
@@ -1108,7 +1108,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                 </div>
               )
             ) : data.metrics.length === 0 ? (
-              <Placeholder className={LATENCY_HEIGHT}>这段时间没有历史数据</Placeholder>
+              <Placeholder className={LATENCY_HEIGHT}>{t.noHistoryData}</Placeholder>
             ) : (
               <ResourceCharts
                 rows={chartRows}
@@ -1136,4 +1136,4 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
 }
 
 /** How a plan counts traffic against its quota. */
-const TRAFFIC_MODES: Record<string, string> = { sum: "双向", up: "仅上行", down: "仅下行", max: "上下行取大" }
+
