@@ -3,18 +3,19 @@ set -eu
 
 # Pulsar collector & 3-carrier TCP/UDP probe installer.
 # Supports two modes:
-#   - Push mode (default when --token is provided): pushes metrics outbound
+#   - Push mode (default when a token is provided): pushes metrics outbound
 #     every second over HTTPS to POST <origin>/api/report. No Tunnel/VPC needed.
-#   - Pull mode (when no --token is provided): listens on 127.0.0.1:9100 for
-#     private Cloudflare Tunnel / Workers VPC Service pulls.
+#   - Pull mode (no token): listens on 127.0.0.1:9100 for private Cloudflare
+#     Tunnel / Workers VPC Service pulls.
 #
-# Auto-detects Docker first (FROM scratch container with 32 MB memory limit),
-# falling back to a hardened systemd service. Zero Python required.
+# Auto-detects Docker first (FROM scratch container with 32 MB memory limit,
+# read-only rootfs, non-root 65534:65534, cap-drop ALL). Note: / is mounted
+# read-only inside FROM scratch solely so statfs("/") and /etc/os-release work.
+# Falls back to a hardened systemd service. Zero Python required.
 #
-# Usage (push mode):
-#   curl -fsSL https://example.com/install.sh | sudo sh -s -- --token <NODE_TOKEN>
-#   curl -fsSL https://example.com/install.sh | sudo sh -s -- --token <NODE_TOKEN> --interval 1
-# Usage (pull mode):
+# Recommended usage (token passed via stdin pipe, never visible in ps argv):
+#   curl -fsSL https://example.com/install.sh -o /tmp/pulsar-install.sh && printf '%s' '<TOKEN>' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh
+# Pull mode:
 #   curl -fsSL https://example.com/install.sh | sudo sh -s -- --listen 127.0.0.1:9100
 # Uninstall:
 #   curl -fsSL https://example.com/install.sh | sudo sh -s -- --uninstall
@@ -27,7 +28,8 @@ if [ "$BASE_URL" = "__PULSAR_ORIGIN__" ]; then
 fi
 LISTEN="127.0.0.1:9100"
 MODE="auto"
-TOKEN=""
+TOKEN="${PULSAR_TOKEN:-}"
+TOKEN_STDIN=0
 INTERVAL="1"
 PUSH_URL=""
 UNINSTALL=0
@@ -60,8 +62,13 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --token)
+      echo "Note: prefer --token-stdin or PULSAR_TOKEN env var so the token never appears in process arguments." >&2
       TOKEN="${2:-}"
       shift 2
+      ;;
+    --token-stdin)
+      TOKEN_STDIN=1
+      shift
       ;;
     --interval)
       INTERVAL="${2:-1}"
@@ -78,9 +85,23 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$TOKEN_STDIN" -eq 1 ]; then
+  IFS= read -r TOKEN || true
+  TOKEN="$(printf '%s' "$TOKEN" | tr -d '\r\n')"
+fi
+
 BASE_URL="${BASE_URL%/}"
-if [ -n "$TOKEN" ] && [ -z "$PUSH_URL" ]; then
-  PUSH_URL="${BASE_URL}/api/report"
+if [ -n "$TOKEN" ]; then
+  if [ -z "$PUSH_URL" ]; then
+    PUSH_URL="${BASE_URL}/api/report"
+  fi
+  case "$PUSH_URL" in
+    https://*|http://127.0.0.1*|http://localhost*|http://\[::1\]*) ;;
+    *)
+      echo "Refusing insecure non-HTTPS push URL: ${PUSH_URL}" >&2
+      exit 1
+      ;;
+  esac
 fi
 
 need_root() {
@@ -137,11 +158,11 @@ verify_sha256() {
   elif command -v shasum >/dev/null 2>&1; then
     actual="$(shasum -a 256 "$file" | awk '{print $1}')"
   else
-    echo "Missing sha256sum/shasum to verify binary integrity." >&2
+    echo "Missing sha256sum/shasum to verify file integrity." >&2
     exit 1
   fi
   if [ "$actual" != "$expected" ]; then
-    echo "Checksum mismatch! Expected ${expected}, got ${actual}." >&2
+    echo "Checksum mismatch for ${file}! Expected ${expected}, got ${actual}." >&2
     exit 1
   fi
 }
@@ -165,8 +186,15 @@ chmod 0755 "${TMP_DIR}/pulsar-agent"
 mkdir -p "$CONFIG_DIR"
 chmod 0755 "$CONFIG_DIR"
 if [ ! -f "$CONFIG_FILE" ]; then
-  curl -fsSL "${BASE_URL}/agent/probes.default.json" -o "$CONFIG_FILE"
-  chmod 0644 "$CONFIG_FILE"
+  curl -fsSL "${BASE_URL}/agent/probes.default.json" -o "${TMP_DIR}/probes.default.json"
+  curl -fsSL "${BASE_URL}/agent/probes.default.json.sha256" -o "${TMP_DIR}/probes.default.json.sha256"
+  EXPECTED_PROBES="$(awk '{print $1}' "${TMP_DIR}/probes.default.json.sha256")"
+  if [ -z "$EXPECTED_PROBES" ]; then
+    echo "Empty probe config checksum file." >&2
+    exit 1
+  fi
+  verify_sha256 "${TMP_DIR}/probes.default.json" "$EXPECTED_PROBES"
+  install -m 0644 "${TMP_DIR}/probes.default.json" "$CONFIG_FILE"
 fi
 
 # Write secrets to a 0600 env file so tokens never appear in process args.
@@ -219,6 +247,7 @@ EOF
     CERT_ARGS="-v /etc/pki/tls/certs:/etc/ssl/certs:ro"
   fi
 
+  # Note: host / is mounted read-only strictly so statfs("/") and /etc/os-release work inside FROM scratch.
   # shellcheck disable=SC2086
   docker run -d \
     --name "$CONTAINER_NAME" \

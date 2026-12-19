@@ -24,7 +24,12 @@ import { NODES_CONFIG, SITE_CONFIG, type NodeDisplayConfig } from "./site.config
 
 const LIVE_CACHE_MS = 900
 const LIVE_ALARM_MS = 1_000
+const LIVE_BACKOFF_ALARM_MS = 5_000
 const HISTORY_INTERVAL_SEC = 60
+const MIN_REPORT_INTERVAL_MS = 800
+const MAX_WS_CONNECTIONS = 100
+const MAX_TS_PAST_SEC = 300
+const MAX_TS_FUTURE_SEC = 60
 
 function isFetcherLike(val: unknown): val is FetcherLike {
   return !!val && typeof val === "object" && typeof (val as FetcherLike).fetch === "function"
@@ -72,6 +77,8 @@ export class PulsarHub extends DurableObject<Env> {
   private pulling: Promise<void> | null = null
   private liveNodes = new Map<number, NodeRecord>()
   private lastHistorySec = new Map<number, number>()
+  private lastReportMs = new Map<number, number>()
+  private lastPullFailedAll = false
   private settingsCache: SiteSettings | null = null
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -392,10 +399,23 @@ export class PulsarHub extends DurableObject<Env> {
     if (!matched) {
       return { ok: false, status: 401 }
     }
+    const nowMs = Date.now()
+    const nowSec = Math.floor(nowMs / 1000)
+    if (snap.ts < nowSec - MAX_TS_PAST_SEC || snap.ts > nowSec + MAX_TS_FUTURE_SEC) {
+      return { ok: false, status: 400 }
+    }
+    const lastMs = this.lastReportMs.get(matched.id) ?? 0
+    if (nowMs - lastMs < MIN_REPORT_INTERVAL_MS) {
+      return { ok: false, status: 429 }
+    }
+    this.lastReportMs.set(matched.id, nowMs)
     const lastHist = this.lastHistorySec.get(matched.id) ?? 0
-    const shouldPersist = lastHist === 0 || snap.ts - lastHist >= HISTORY_INTERVAL_SEC
+    const shouldPersist = lastHist === 0 || nowSec - lastHist >= HISTORY_INTERVAL_SEC
     this.applySnapshot(matched, snap, shouldPersist)
-    if (shouldPersist) this.prune(snap.ts)
+    if (shouldPersist) {
+      this.prune(nowSec)
+      this.lastHistorySec.set(matched.id, nowSec)
+    }
     this.broadcast()
     return { ok: true, status: 200 }
   }
@@ -429,6 +449,7 @@ export class PulsarHub extends DurableObject<Env> {
         }
       }
       this.lastLivePullMs = Date.now()
+      this.lastPullFailedAll = ok === 0 && failed > 0
       if (persistHistory) this.prune(Math.floor(Date.now() / 1000))
       this.broadcast()
     })()
@@ -667,6 +688,9 @@ export class PulsarHub extends DurableObject<Env> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected Upgrade: websocket", { status: 426 })
     }
+    if (this.ctx.getWebSockets().length >= MAX_WS_CONNECTIONS) {
+      return new Response("Too many WebSocket connections", { status: 503 })
+    }
     const pair = new WebSocketPair()
     const [client, server] = Object.values(pair)
     this.ctx.acceptWebSocket(server)
@@ -676,7 +700,7 @@ export class PulsarHub extends DurableObject<Env> {
     server.send(JSON.stringify(payload))
 
     if (this.getVpcBindings().length > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + LIVE_ALARM_MS)
+      await this.ctx.storage.setAlarm(Date.now() + (this.lastPullFailedAll ? LIVE_BACKOFF_ALARM_MS : LIVE_ALARM_MS))
     }
     return new Response(null, { status: 101, webSocket: client })
   }
@@ -685,7 +709,7 @@ export class PulsarHub extends DurableObject<Env> {
     if (this.ctx.getWebSockets().length === 0 || this.getVpcBindings().length === 0) return
     await this.pollAll(false)
     if (this.ctx.getWebSockets().length > 0 && this.getVpcBindings().length > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + LIVE_ALARM_MS)
+      await this.ctx.storage.setAlarm(Date.now() + (this.lastPullFailedAll ? LIVE_BACKOFF_ALARM_MS : LIVE_ALARM_MS))
     }
   }
 

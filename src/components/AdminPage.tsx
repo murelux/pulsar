@@ -279,7 +279,7 @@ export function AdminPage() {
 
   const origin = typeof location !== "undefined" ? location.origin : ""
   const installCmd = revealedToken
-    ? `curl -fsSL ${origin}/install.sh | sudo sh -s -- --token ${revealedToken.token}`
+    ? `curl -fsSL ${origin}/install.sh -o /tmp/pulsar-install.sh && printf '%s' '${revealedToken.token}' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh`
     : ""
 
   return (

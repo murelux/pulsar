@@ -112,7 +112,7 @@ export function parseAgentSnapshot(raw: unknown): AgentSnapshot | null {
   if (!Array.isArray(s.load) || s.load.length !== 3 || !s.load.every(isNonNegNum)) return null
   const probes: AgentProbeSample[] = []
   if (Array.isArray(s.probes)) {
-    for (const item of s.probes) {
+    for (const item of s.probes.slice(0, 16)) {
       if (!item || typeof item !== "object") continue
       const p = item as Record<string, unknown>
       if (typeof p.id !== "number" || !Number.isInteger(p.id) || p.id <= 0) continue
@@ -122,7 +122,7 @@ export function parseAgentSnapshot(raw: unknown): AgentSnapshot | null {
       probes.push({
         id: p.id,
         name: p.name.trim().slice(0, 64),
-        type: typeof p.type === "string" ? p.type : "tcp",
+        type: typeof p.type === "string" ? p.type.slice(0, 16) : "tcp",
         ts: Math.floor(p.ts),
         latency,
         ok: p.ok === true && latency !== null,
@@ -130,13 +130,13 @@ export function parseAgentSnapshot(raw: unknown): AgentSnapshot | null {
     }
   }
   return {
-    version: typeof s.version === "string" ? s.version : "",
+    version: typeof s.version === "string" ? s.version.slice(0, 32) : "",
     ts: Math.floor(s.ts as number),
-    hostname: typeof s.hostname === "string" ? s.hostname : "",
-    os: typeof s.os === "string" ? s.os : "",
-    kernel: typeof s.kernel === "string" ? s.kernel : "",
-    arch: typeof s.arch === "string" ? s.arch : "",
-    cpu_name: typeof s.cpu_name === "string" ? s.cpu_name : "",
+    hostname: typeof s.hostname === "string" ? s.hostname.slice(0, 128) : "",
+    os: typeof s.os === "string" ? s.os.slice(0, 128) : "",
+    kernel: typeof s.kernel === "string" ? s.kernel.slice(0, 128) : "",
+    arch: typeof s.arch === "string" ? s.arch.slice(0, 32) : "",
+    cpu_name: typeof s.cpu_name === "string" ? s.cpu_name.slice(0, 128) : "",
     cpu_cores: Math.floor(s.cpu_cores as number),
     cpu_total: s.cpu_total as number,
     cpu_idle: s.cpu_idle as number,

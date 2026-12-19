@@ -3,9 +3,9 @@ import { InIcon, OutIcon } from "@/components/icons"
 
 import { daysLeft, deployed } from "@/components/NodeCard"
 import { RegionChips, Regions } from "@/components/Regions"
-import { throughput, type Node } from "@/lib/api"
+import { type Node } from "@/lib/api"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
-import { money, pct, rate, trafficBytes } from "@/lib/format"
+import { money, pct, trafficBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 export type HeroVariant = "globe" | "scroll" | "map" | "pine"
@@ -172,9 +172,10 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
   const add = (pick: (n: Node) => number) => nodes.reduce((total, n) => total + pick(n), 0)
   // Mixed providers have no shared base. Keep the existing 1024 display for their sum.
   const trafficBase = nodes.every((n) => n.traffic_base === 1000) ? 1000 : 1024
-  // Summed once, for the live figures and for the line beneath them.
-  const history = throughput(nodes.map((n) => n.id))
-  const now = history.at(-1) ?? { rx: 0, tx: 0 }
+  const dayRx = add((n) => n.day_rx)
+  const dayTx = add((n) => n.day_tx)
+  const totalRx = add((n) => n.total_rx)
+  const totalTx = add((n) => n.total_tx)
   const busiest = online.reduce<Node | null>(
     (top, n) => (n.metrics && (!top || n.metrics.cpu > top.metrics!.cpu) ? n : top),
     null,
@@ -232,26 +233,29 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
 
       <div className="mt-5 flex flex-wrap gap-x-12 gap-y-4 sm:mt-7">
         {[
-          { label: "下行", value: now.rx, Icon: InIcon, tone: "text-rx" },
-          { label: "上行", value: now.tx, Icon: OutIcon, tone: "text-tx" },
+          { label: "下行", value: dayRx, Icon: InIcon, tone: "text-rx" },
+          { label: "上行", value: dayTx, Icon: OutIcon, tone: "text-tx" },
         ].map(({ label, value, Icon, tone }) => (
           <div key={label}>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Icon className={cn("size-3.5", tone)} />
-              实时{label}
+              今日{label}
             </div>
-            <RollingFigure value={value} format={rate} className="mt-1.5 block text-3xl/none font-medium tracking-tight sm:text-5xl/none" />
+            <RollingFigure
+              value={value}
+              format={(n) => trafficBytes(n, trafficBase)}
+              className="mt-1.5 block text-3xl/none font-medium tracking-tight sm:text-5xl/none"
+            />
           </div>
         ))}
       </div>
+      <p className="tnum mt-3 text-xs text-muted-foreground">
+        累计 ↓{trafficBytes(totalRx, trafficBase)} · ↑{trafficBytes(totalTx, trafficBase)}
+      </p>
 
       {/* Tighter on a phone, where the overview, the globe and the chips all
           come before the first card. */}
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-5 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
-        <Stat wide label="今日流量" foot={`累计 ↓${trafficBytes(add((n) => n.total_rx), trafficBase)} ↑${trafficBytes(add((n) => n.total_tx), trafficBase)}`}>
-          <span className="tnum whitespace-nowrap">↓ {trafficBytes(add((n) => n.day_rx), trafficBase)}</span>
-          <span className="tnum ml-3 whitespace-nowrap text-muted-foreground">↑ {trafficBytes(add((n) => n.day_tx), trafficBase)}</span>
-        </Stat>
         {cost && (
           <Stat label="月均支出" foot={spend.count ? spent.second : "还没有填写价格"}>
             <span className="tnum">{spend.count ? spent.first : "—"}</span>

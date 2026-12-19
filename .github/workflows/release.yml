@@ -12,43 +12,42 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      # No credential left in .git/config: install scripts and the build
-      # run in this job, and only the release step below is handed the token.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-      # A v* tag can be neither moved nor deleted, and one that differs from
-      # theme.json would be offered as an update forever: stop before publishing.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.23"
+          cache-dependency-path: agent/go.mod
       - if: startsWith(github.ref, 'refs/tags/')
         run: |
           V=v$(bun -e 'console.log((await Bun.file("theme.json").json()).version)')
           [ "$GITHUB_REF_NAME" = "$V" ] || { echo "::error::tag $GITHUB_REF_NAME, theme.json $V"; exit 1; }
+      - working-directory: agent
+        run: |
+          go test -v ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../public/agent/pulsar-agent-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../public/agent/pulsar-agent-linux-arm64 .
+      - working-directory: public/agent
+        run: |
+          sha256sum pulsar-agent-linux-amd64 > pulsar-agent-linux-amd64.sha256
+          sha256sum pulsar-agent-linux-arm64 > pulsar-agent-linux-arm64.sha256
+          sha256sum probes.default.json > probes.default.json.sha256
       - run: bun install --frozen-lockfile
       - run: bun run build
-
-      # The archive is an installable theme directory rather than a source
-      # snapshot: dist/ beside theme.json is exactly the layout the hub reads a
-      # theme from on disk. The file the hub embeds at build time and the file a
-      # user extracts into <themes>/<short>/ are therefore identical, and this
-      # release is the reference form for a third-party theme. preview.png is the
-      # panel's thumbnail, packaged beside theme.json rather than inside dist/
-      # because it is metadata rather than content the theme serves.
-      # scripts/pack.mjs checks what a hub checks on install, then writes
-      # theme.tar.gz and its sha256.
       - run: bun scripts/pack.mjs
-
-      # A manual dispatch builds and packages without publishing, so the path can
-      # be exercised without cutting a release. gh ships on the runner, keeping a
-      # third-party action out of the contents:write step.
-      # Pushing the same tag again runs this workflow a second time; the release
-      # already exists then, so skip instead of failing the run.
       - if: startsWith(github.ref, 'refs/tags/')
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::notice::release $GITHUB_REF_NAME already exists, skipping"
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" theme.tar.gz theme.tar.gz.sha256 --generate-notes --repo "$GITHUB_REPOSITORY"
+          gh release create "$GITHUB_REF_NAME" \
+            theme.tar.gz theme.tar.gz.sha256 \
+            public/agent/pulsar-agent-linux-amd64 public/agent/pulsar-agent-linux-amd64.sha256 \
+            public/agent/pulsar-agent-linux-arm64 public/agent/pulsar-agent-linux-arm64.sha256 \
+            public/agent/probes.default.json public/agent/probes.default.json.sha256 \
+            --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

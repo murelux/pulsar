@@ -5,7 +5,7 @@ import { computeMetrics, parseAgentSnapshot, pullNode } from "./collector.ts"
 const raw = {
   version: "1.0.0",
   ts: 1_760_000_000,
-  hostname: "ovh-1",
+  hostname: "node-1",
   os: "Debian GNU/Linux 12",
   kernel: "6.1.0",
   arch: "amd64",
@@ -95,6 +95,18 @@ const good = await pullNode(3, {
   fetch: async () => new Response(JSON.stringify(raw), { status: 200, headers: { "content-type": "application/json" } }),
 })
 assert.equal(good.ok, true)
-assert.equal(good.snapshot?.hostname, "ovh-1")
+assert.equal(good.snapshot?.hostname, "node-1")
+
+// Field and array length caps protect against oversized report payloads
+const oversized = parseAgentSnapshot({
+  ...raw,
+  hostname: "a".repeat(500),
+  os: "b".repeat(500),
+  probes: Array.from({ length: 30 }, (_, i) => ({ id: i + 1, name: `p${i}`, type: "tcp", ts: 1_760_000_000, latency: 10, ok: true })),
+})
+assert.ok(oversized)
+assert.equal(oversized.hostname.length, 128)
+assert.equal(oversized.os.length, 128)
+assert.equal(oversized.probes.length, 16)
 
 console.log("collector 校验通过")

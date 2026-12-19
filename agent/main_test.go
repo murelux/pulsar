@@ -140,3 +140,24 @@ func TestPushReport(t *testing.T) {
 		t.Fatalf("unexpected snapshot version: %q", gotSnap.Version)
 	}
 }
+
+func TestSecurityGuards(t *testing.T) {
+	if err := validatePushURL("https://status.example.com/api/report"); err != nil {
+		t.Fatalf("expected valid https push URL: %v", err)
+	}
+	if err := validatePushURL("http://127.0.0.1:8787/api/report"); err != nil {
+		t.Fatalf("expected loopback http allowed for dev: %v", err)
+	}
+	if err := validatePushURL("http://status.example.com/api/report"); err == nil {
+		t.Fatalf("expected remote http push URL to be rejected")
+	}
+	if err := validateListenAddr("127.0.0.1:9100", false); err != nil {
+		t.Fatalf("expected loopback listen allowed: %v", err)
+	}
+	if err := validateListenAddr("0.0.0.0:9100", false); err == nil {
+		t.Fatalf("expected non-loopback listen rejected without override")
+	}
+	if err := validateListenAddr("0.0.0.0:9100", true); err != nil {
+		t.Fatalf("expected non-loopback listen allowed with override: %v", err)
+	}
+}

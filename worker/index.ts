@@ -21,11 +21,43 @@ export { PulsarHub }
 
 const MAX_BODY_BYTES = 64 * 1024
 
+const HTML_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss: https://latest.currency-api.pages.dev https://cdn.jsdelivr.net https://api.frankfurter.dev",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+].join("; ")
+
 const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "x-frame-options": "DENY",
 } as const
+
+function applyHtmlHeaders(headers: Headers) {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(k)) headers.set(k, v)
+  }
+  const ct = headers.get("content-type") ?? ""
+  if (ct.toLowerCase().includes("text/html") && !headers.has("content-security-policy")) {
+    headers.set("content-security-policy", HTML_CSP)
+  }
+}
+
+function sameOriginCheck(request: Request, url: URL): boolean {
+  const origin = request.headers.get("origin")
+  if (!origin) return true
+  try {
+    return new URL(origin).origin === url.origin
+  } catch {
+    return false
+  }
+}
 
 type WorkerEnv = Env & {
   ACCESS_TEAM_DOMAIN?: string
@@ -104,9 +136,7 @@ export default {
       const res = await env.ASSETS.fetch(indexReq)
       const headers = new Headers(res.headers)
       headers.set("cache-control", "no-store")
-      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
-        if (!headers.has(k)) headers.set(k, v)
-      }
+      applyHtmlHeaders(headers)
       return new Response(res.body, {
         status: res.status,
         statusText: res.statusText,
@@ -117,9 +147,7 @@ export default {
     if (!pathname.startsWith("/api/")) {
       const res = await env.ASSETS.fetch(request)
       const headers = new Headers(res.headers)
-      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
-        if (!headers.has(k)) headers.set(k, v)
-      }
+      applyHtmlHeaders(headers)
       return new Response(res.body, {
         status: res.status,
         statusText: res.statusText,
@@ -139,16 +167,32 @@ export default {
       const snap = parseAgentSnapshot(body)
       if (!snap) return plain(400, "Invalid metrics payload")
       const res = await hub.handleReport(m[1], snap)
-      if (!res.ok) return plain(res.status, "Unauthorized node token")
+      if (!res.ok) {
+        if (res.status === 429) {
+          return new Response("Too Many Requests", {
+            status: 429,
+            headers: {
+              "content-type": "text/plain; charset=utf-8",
+              "cache-control": "no-store",
+              "retry-after": "1",
+              ...SECURITY_HEADERS,
+            },
+          })
+        }
+        return plain(res.status, res.status === 400 ? "Invalid snapshot timestamp" : "Unauthorized node token")
+      }
       return json({ ok: true })
     }
 
-    // Protected admin API routes (Cloudflare Access JWT auth).
+    // Protected admin API routes (Cloudflare Access JWT auth + same-origin check).
     if (pathname === "/api/admin" || pathname.startsWith("/api/admin/")) {
       const auth = await authenticateAccessRequest(request, env)
       if (!auth.ok) return plain(auth.status, auth.message)
 
       const method = request.method.toUpperCase()
+      if (!isReadOnlyMethod(method) && !sameOriginCheck(request, url)) {
+        return plain(403, "Cross-origin request denied")
+      }
 
       if (pathname === "/api/admin/me" && method === "GET") {
         return json({ email: auth.identity.email, sub: auth.identity.sub })

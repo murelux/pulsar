@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -487,7 +488,63 @@ func loadProbeConfig(path string) ProbeConfigFile {
 		log.Printf("failed to parse probe config %s: %v", path, err)
 		return ProbeConfigFile{}
 	}
+	const maxProbes = 16
+	valid := make([]ProbeTarget, 0, len(cfg.Probes))
+	for _, p := range cfg.Probes {
+		if len(valid) >= maxProbes {
+			log.Printf("probe config exceeds max %d targets; truncating", maxProbes)
+			break
+		}
+		if p.Type != "tcp" && p.Type != "udp-dns" {
+			log.Printf("skipping probe %d (%q): unsupported type %q", p.ID, p.Name, p.Type)
+			continue
+		}
+		if _, _, err := net.SplitHostPort(strings.TrimSpace(p.Target)); err != nil {
+			log.Printf("skipping probe %d (%q): invalid host:port %q", p.ID, p.Name, p.Target)
+			continue
+		}
+		valid = append(valid, p)
+	}
+	cfg.Probes = valid
 	return cfg
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func validatePushURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid push URL: %q", raw)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if isLoopbackHost(u.Hostname()) {
+			return nil
+		}
+		return fmt.Errorf("insecure http:// push URL refused for non-loopback host %q; use https://", u.Hostname())
+	default:
+		return fmt.Errorf("unsupported push URL scheme %q; use https://", u.Scheme)
+	}
+}
+
+func validateListenAddr(addr string, allowPublic bool) error {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return fmt.Errorf("invalid listen address %q: %w", addr, err)
+	}
+	if !allowPublic && !isLoopbackHost(host) {
+		return fmt.Errorf("refusing to bind unauthenticated /metrics.json to non-loopback address %q (pass --allow-public-listen to override)", addr)
+	}
+	return nil
 }
 
 func newMux(c *collector) *http.ServeMux {
@@ -573,6 +630,7 @@ func readToken(tokenFlag, tokenFileFlag string) string {
 
 func main() {
 	listen := flag.String("listen", envOr("PULSAR_LISTEN", "127.0.0.1:9100"), "listen address (pull mode)")
+	allowPublicListen := flag.Bool("allow-public-listen", envOr("PULSAR_ALLOW_PUBLIC_LISTEN", "") == "1", "allow binding unauthenticated pull mode to non-loopback address")
 	pushURL := flag.String("push-url", envOr("PULSAR_PUSH_URL", ""), "HTTPS report endpoint URL (enables push mode)")
 	token := flag.String("token", envOr("PULSAR_TOKEN", ""), "node Bearer token for push mode")
 	tokenFile := flag.String("token-file", envOr("PULSAR_TOKEN_FILE", ""), "file containing node Bearer token for push mode")
@@ -596,6 +654,9 @@ func main() {
 
 	resolvedPushURL := strings.TrimSpace(*pushURL)
 	if resolvedPushURL != "" {
+		if err := validatePushURL(resolvedPushURL); err != nil {
+			log.Fatalf("%v", err)
+		}
 		resolvedToken := readToken(*token, *tokenFile)
 		if resolvedToken == "" {
 			log.Fatalf("push mode requires --token / PULSAR_TOKEN or --token-file / PULSAR_TOKEN_FILE")
@@ -608,6 +669,10 @@ func main() {
 		log.Printf("pulsar-agent %s pushing to %s every %ds (probes=%d)", version, resolvedPushURL, *intervalSec, len(probeCfg.Probes))
 		runPushLoop(ctx, c, resolvedPushURL, resolvedToken, time.Duration(*intervalSec)*time.Second)
 		return
+	}
+
+	if err := validateListenAddr(*listen, *allowPublicListen); err != nil {
+		log.Fatalf("%v", err)
 	}
 
 	srv := &http.Server{
