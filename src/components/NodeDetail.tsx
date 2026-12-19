@@ -68,7 +68,7 @@ type Probes = Record<string, string>
  */
 type Loss = Record<string, number>
 /** `step` is the seconds one point covers. Absent from hubs before 1.3.2. */
-type History = { metrics: Point[]; ping: PingPoint[]; probes: Probes; loss?: Loss; step?: number }
+type History = { metrics: Point[]; ping: PingPoint[]; probes: Probes; probe_targets?: Record<string, string>; loss?: Loss; step?: number }
 
 const TABS = [
   { key: "resources", label: "资源" },
@@ -480,8 +480,9 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
           // absence of a badge denotes no loss.
           const loss = data?.loss?.[id] ?? 0
           const name = data?.probes?.[id] ?? `探测 ${id}`
+          const target = data?.probe_targets?.[id]
           const meta = parseProbeMeta(name)
-          return { id, name, proto: meta.protocol, carrier: meta.carrier, region: meta.region, points, loss }
+          return { id, name, target, proto: meta.protocol, carrier: meta.carrier, region: meta.region, points, loss }
         })
         .filter((s) => s.points.length > 0 && s.proto !== "udp"),
     [data],
@@ -511,7 +512,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
         const last = s.points[s.points.length - 1]
         const latest: number | null | undefined = last ? last.latency : undefined
         const regionLabel = s.region || (s.carrier !== "other" ? s.carrier : stripProbeProtocol(s.name))
-        return { id: s.id, name: s.name, regionLabel, latest }
+        return { id: s.id, name: s.name, target: s.target, regionLabel, latest }
       })
       .sort((a, b) => compareLatencyAsc(a.latest, b.latest) || a.id - b.id)
   }, [visiblePingSeries])
@@ -1042,7 +1043,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                             key={s.id}
                             type="button"
                             aria-pressed={shown}
-                            data-tip={s.name}
+                            data-tip={s.target ? `${s.name}\n${s.target}` : s.name}
                             onClick={() =>
                               setHiddenProbes((h) => (shown ? [...h, s.id] : h.filter((id) => id !== s.id)))
                             }
@@ -1092,7 +1093,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
                           return (
                             <div
                               key={item.id}
-                              data-tip={item.name}
+                              data-tip={item.target ? `${item.name}\n${item.target}` : item.name}
                               className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-1.5 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs"
                             >
                               <span className="tnum text-muted-foreground">{idx + 1}</span>

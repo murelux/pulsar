@@ -852,7 +852,15 @@ export class PulsarHub extends DurableObject<Env> {
         .toArray()
         .map((r) => ({ task_id: r.task_id, name: r.name, ts: r.ts, latency: r.latency, ok: r.ok === 1 }))
       const result = bucketPings(rows, Math.max(30, Math.ceil((clampedHours * 3600) / clampedPoints / 30) * 30))
-      return { metrics: [], ping: result.ping, probes: result.probes, loss: result.loss, step }
+      const cfgProbes = (this.loadSettings().probe_config ?? DEFAULT_PROBE_CONFIG).probes
+      const probe_targets: Record<string, string> = {}
+      for (const p of cfgProbes) {
+        const key = String(p.id)
+        if (result.probes[key] && result.probes[key] === p.name) {
+          probe_targets[key] = p.target
+        }
+      }
+      return { metrics: [], ping: result.ping, probes: result.probes, probe_targets, loss: result.loss, step }
     }
 
     const rawRows = useHour
