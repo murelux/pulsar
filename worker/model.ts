@@ -45,6 +45,8 @@ export type NodeRecord = {
   metrics: ComputedMetrics | null
 }
 
+export type PrimaryCurrency = "CNY" | "USD" | "GBP" | "EUR" | "JPY"
+
 export type ThemeConfig = {
   notice: string
   footer: string
@@ -53,7 +55,7 @@ export type ThemeConfig = {
   show_toolbar: boolean
   show_price: boolean
   show_cost: boolean
-  primary_currency: "CNY" | "USD"
+  primary_currency: PrimaryCurrency
   live_rates: boolean
   show_ping: boolean
   ping_hours: "1" | "6" | "24"
@@ -67,17 +69,14 @@ export type ThemeConfig = {
 export type ProbeRegionConfig = {
   region: string
   ct_tcp: string
-  ct_udp: string
   cu_tcp: string
-  cu_udp: string
   cm_tcp: string
-  cm_udp: string
 }
 
 export type ProbeTargetConfig = {
   id: number
   name: string
-  type: "tcp" | "udp-dns"
+  type: "tcp"
   target: string
 }
 
@@ -96,21 +95,16 @@ export type SiteSettings = {
   probe_config: ProbeConfig
 }
 
-const MAX_PROBE_TARGETS = 16
-const MAX_PROBE_REGIONS = 8
+const MAX_PROBE_TARGETS = 48
+const MAX_PROBE_REGIONS = 24
 
 const PROBE_SLOTS: readonly {
   key: keyof Omit<ProbeRegionConfig, "region">
   carrier: "电信" | "联通" | "移动"
-  type: "tcp" | "udp-dns"
-  proto: "TCP" | "UDP"
 }[] = [
-  { key: "ct_tcp", carrier: "电信", type: "tcp", proto: "TCP" },
-  { key: "ct_udp", carrier: "电信", type: "udp-dns", proto: "UDP" },
-  { key: "cu_tcp", carrier: "联通", type: "tcp", proto: "TCP" },
-  { key: "cu_udp", carrier: "联通", type: "udp-dns", proto: "UDP" },
-  { key: "cm_tcp", carrier: "移动", type: "tcp", proto: "TCP" },
-  { key: "cm_udp", carrier: "移动", type: "udp-dns", proto: "UDP" },
+  { key: "ct_tcp", carrier: "电信" },
+  { key: "cu_tcp", carrier: "联通" },
+  { key: "cm_tcp", carrier: "移动" },
 ]
 
 export function isValidHostPort(raw: string): boolean {
@@ -133,8 +127,8 @@ export function compileProbeTargets(regions: ProbeRegionConfig[]): ProbeTargetCo
       if (!target || !isValidHostPort(target)) continue
       out.push({
         id: id++,
-        name: `${region ? `${region} ` : ""}${slot.carrier} ${slot.proto}`,
-        type: slot.type,
+        name: `${region ? `${region} ` : ""}${slot.carrier} TCP`,
+        type: "tcp",
         target,
       })
     }
@@ -160,11 +154,8 @@ export const DEFAULT_PROBE_REGIONS: ProbeRegionConfig[] = [
   {
     region: "北京",
     ct_tcp: "bj-ct-v4.ip.zstaticcdn.com:80",
-    ct_udp: "114.114.114.114:53",
     cu_tcp: "bj-cu-v4.ip.zstaticcdn.com:80",
-    cu_udp: "123.123.123.123:53",
     cm_tcp: "bj-cm-v4.ip.zstaticcdn.com:80",
-    cm_udp: "211.136.192.6:53",
   },
 ]
 
@@ -604,11 +595,8 @@ export function sanitizeProbeConfig(input: unknown): ProbeConfig | undefined {
     regions.push({
       region: typeof r.region === "string" ? r.region.trim().slice(0, 16) : "",
       ct_tcp: cleanSlot(r.ct_tcp),
-      ct_udp: cleanSlot(r.ct_udp),
       cu_tcp: cleanSlot(r.cu_tcp),
-      cu_udp: cleanSlot(r.cu_udp),
       cm_tcp: cleanSlot(r.cm_tcp),
-      cm_udp: cleanSlot(r.cm_udp),
     })
   }
   return {
@@ -640,7 +628,15 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
     if (typeof t.show_toolbar === "boolean") theme.show_toolbar = t.show_toolbar
     if (typeof t.show_price === "boolean") theme.show_price = t.show_price
     if (typeof t.show_cost === "boolean") theme.show_cost = t.show_cost
-    if (t.primary_currency === "CNY" || t.primary_currency === "USD") theme.primary_currency = t.primary_currency
+    if (
+      t.primary_currency === "CNY" ||
+      t.primary_currency === "USD" ||
+      t.primary_currency === "GBP" ||
+      t.primary_currency === "EUR" ||
+      t.primary_currency === "JPY"
+    ) {
+      theme.primary_currency = t.primary_currency
+    }
     if (typeof t.live_rates === "boolean") theme.live_rates = t.live_rates
     if (typeof t.show_ping === "boolean") theme.show_ping = t.show_ping
     if (t.ping_hours === "1" || t.ping_hours === "6" || t.ping_hours === "24") theme.ping_hours = t.ping_hours

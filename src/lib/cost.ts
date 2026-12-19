@@ -49,8 +49,20 @@ export function remaining(node: Priced, days: number | null | undefined): number
  */
 export type Rates = { cny: Record<string, number>; date: string; live: boolean }
 
+export type PrimaryCurrency = "CNY" | "USD" | "GBP" | "EUR" | "JPY"
+
 /** An amount in both counting currencies. */
 export type Both = { cny: number; usd: number }
+
+/** Converts `amount` from `currency` into `target` using CNY-based rates, or null if unavailable. */
+export function convertTo(amount: number, currency: string, target: PrimaryCurrency, rates: Rates): number | null {
+  const from = currency.toUpperCase()
+  if (from === target) return amount
+  const fromPer = from === "CNY" ? 1 : rates.cny[from]
+  const toPer = target === "CNY" ? 1 : rates.cny[target]
+  if (!(fromPer > 0) || !(toPer > 0)) return null
+  return (amount * fromPer) / toPer
+}
 
 /** `amount` of `currency` in renminbi and in dollars, or null where the rate is unknown. */
 export function convert(amount: number, currency: string, rates: Rates): Both | null {

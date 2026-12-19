@@ -97,17 +97,14 @@ export type AdminNode = {
 export type ProbeRegionConfig = {
   region: string
   ct_tcp: string
-  ct_udp: string
   cu_tcp: string
-  cu_udp: string
   cm_tcp: string
-  cm_udp: string
 }
 
 export type ProbeTargetConfig = {
   id: number
   name: string
-  type: "tcp" | "udp-dns"
+  type: "tcp"
   target: string
 }
 
@@ -130,7 +127,7 @@ export type AdminSettings = {
     show_toolbar: boolean
     show_price: boolean
     show_cost: boolean
-    primary_currency: "CNY" | "USD"
+    primary_currency: "CNY" | "USD" | "GBP" | "EUR" | "JPY"
     live_rates: boolean
     show_ping: boolean
     ping_hours: "1" | "6" | "24"

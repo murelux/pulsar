@@ -4,7 +4,7 @@ import { PingCell, type OpenNode } from "@/components/CardPing"
 import { Country, daysLeft, deployed, NodeLink } from "@/components/NodeCard"
 import { Card } from "@/components/ui/card"
 import type { Node } from "@/lib/api"
-import { convert, remaining, type Rates } from "@/lib/cost"
+import { convert, convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import { bytes, cycle, FOREVER, money, pct as formatPct, percent, rate, sinceSeen, trafficBytes, uptime } from "@/lib/format"
 import { monthUsage } from "@/lib/traffic"
@@ -47,7 +47,7 @@ export function NodeTable({ nodes, price, ping = true, rates, primary, onOpen }:
   price: boolean
   ping?: boolean
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
   onOpen: OpenNode
 }) {
   const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
@@ -84,10 +84,15 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
   price: boolean
   ping: boolean
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
   onOpen: OpenNode
 }) {
-  const pick = (both: { cny: number; usd: number }) => (primary === "CNY" ? money(both.cny, "CNY") : money(both.usd, "USD"))
+  const pick = (both: { cny: number; usd: number }) => {
+    if (primary === "CNY") return money(both.cny, "CNY")
+    if (primary === "USD") return money(both.usd, "USD")
+    const val = convertTo(both.cny, "CNY", primary, rates)
+    return val !== null ? money(val, primary) : money(both.cny, "CNY")
+  }
   const m = n.metrics
   const used = monthUsage(n)
   const usedLabel = trafficBytes(used, n.traffic_base)
@@ -95,7 +100,7 @@ const Row = memo(function Row({ n, price, ping, rates, primary, onOpen }: {
   const left = remaining(n, days)
   const worth = left === null ? null : convert(left, n.currency, rates)
   const code = n.currency.toUpperCase()
-  const billed = n.price > 0 && code !== "CNY" && code !== "USD" ? convert(n.price, code, rates) : null
+  const billed = n.price > 0 && code !== primary && code !== "CNY" ? convert(n.price, code, rates) : null
   const columns = ping ? COLUMNS_PING : COLUMNS_NO_PING
   return (
     <div

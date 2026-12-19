@@ -112,7 +112,7 @@ export function parseAgentSnapshot(raw: unknown): AgentSnapshot | null {
   if (!Array.isArray(s.load) || s.load.length !== 3 || !s.load.every(isNonNegNum)) return null
   const probes: AgentProbeSample[] = []
   if (Array.isArray(s.probes)) {
-    for (const item of s.probes.slice(0, 16)) {
+    for (const item of s.probes.slice(0, 48)) {
       if (!item || typeof item !== "object") continue
       const p = item as Record<string, unknown>
       if (typeof p.id !== "number" || !Number.isInteger(p.id) || p.id <= 0) continue

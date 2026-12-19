@@ -4,7 +4,7 @@ import { InIcon, OutIcon } from "@/components/icons"
 import { daysLeft, deployed } from "@/components/NodeCard"
 import { RegionChips } from "@/components/Regions"
 import { type Node } from "@/lib/api"
-import { monthly, remaining, sum, type Rates } from "@/lib/cost"
+import { convertTo, monthly, remaining, sum, type PrimaryCurrency, type Rates } from "@/lib/cost"
 import { money, pct, trafficBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -96,10 +96,12 @@ function Stat({ label, children, foot, wide = false, row = false }: { label: str
   )
 }
 
-/** An amount in the operator's counting currency, the other one beneath it. */
-function inOrder({ cny, usd, primary }: { cny: number; usd: number; primary: "CNY" | "USD" }) {
-  const [first, second] = primary === "CNY" ? [money(cny, "CNY"), money(usd, "USD")] : [money(usd, "USD"), money(cny, "CNY")]
-  return { first, second }
+/** An amount in the operator's counting currency, the secondary reference beneath it. */
+function inOrder({ cny, usd, primary, rates }: { cny: number; usd: number; primary: PrimaryCurrency; rates: Rates }) {
+  if (primary === "CNY") return { first: money(cny, "CNY"), second: money(usd, "USD") }
+  if (primary === "USD") return { first: money(usd, "USD"), second: money(cny, "CNY") }
+  const val = convertTo(cny, "CNY", primary, rates)
+  return { first: val !== null ? money(val, primary) : money(cny, "CNY"), second: money(cny, "CNY") }
 }
 
 /**
@@ -120,7 +122,7 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
   showChips: boolean
   cost: boolean
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
   onOpen?: (id: number) => void
 }) {
   const online = nodes.filter((n) => n.online)
@@ -152,9 +154,10 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
     })
     .sort((a, b) => a.days - b.days)[0]
 
-  const spent = inOrder({ cny: spend.cny, usd: spend.usd, primary })
-  const kept = inOrder({ cny: left.cny, usd: left.usd, primary })
-  const usd = rates.cny.USD
+  const spent = inOrder({ cny: spend.cny, usd: spend.usd, primary, rates })
+  const kept = inOrder({ cny: left.cny, usd: left.usd, primary, rates })
+  const refCode = primary === "CNY" ? "USD" : primary
+  const refRate = rates.cny[refCode] ?? 0
 
   return (
     <div data-sky-dim="" data-pond-dim="" data-ink-dim="" className="min-w-0">
@@ -250,7 +253,7 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
 
       {cost && (spend.count > 0 || left.count > 0) && (
         <p className="tnum mt-5 text-[11px] text-muted-foreground">
-          汇率 1 USD = ¥{(usd ?? 0).toFixed(4)} · {rates.live ? `${rates.date.slice(5)} 更新` : "参考值，未取到当日汇率"}
+          汇率 1 {refCode} = ¥{refRate >= 1 ? refRate.toFixed(4) : refRate.toFixed(5)} · {rates.live ? `${rates.date.slice(5)} 更新` : "参考值，未取到当日汇率"}
           {[...new Set([...spend.missing, ...left.missing])].length > 0 &&
             ` · ${[...new Set([...spend.missing, ...left.missing])].join("、")} 无汇率，未计入`}
         </p>
@@ -283,7 +286,7 @@ export const Hero = memo(function Hero({
   variant?: HeroVariant
   cost: boolean
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
 }) {
   const hasCountries = scope.some((n) => n.country)
   const showChips = globe && hasCountries

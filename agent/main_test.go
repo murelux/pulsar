@@ -161,3 +161,34 @@ func TestSecurityGuards(t *testing.T) {
 		t.Fatalf("expected non-loopback listen allowed with override: %v", err)
 	}
 }
+
+func TestProbeTCPAndMedian(t *testing.T) {
+	if got := medianFloat64([]float64{30, 10, 20}); got != 20 {
+		t.Fatalf("odd median = %v, want 20", got)
+	}
+	if got := medianFloat64([]float64{40, 10, 20, 30}); got != 25 {
+		t.Fatalf("even median = %v, want 25", got)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen failed: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	addr, err := resolveTargetIP(context.Background(), ln.Addr().String())
+	if err != nil || addr != ln.Addr().String() {
+		t.Fatalf("resolveTargetIP literal got (%q, %v)", addr, err)
+	}
+	ms, ok := probeTCP(ln.Addr().String(), 2*time.Second)
+	if !ok || ms < 0 {
+		t.Fatalf("probeTCP got (%v, %v)", ms, ok)
+	}
+}

@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-const version = "1.2.0"
+const version = "1.2.1"
 
 type ReportResponse struct {
 	OK            bool             `json:"ok"`
@@ -362,15 +362,84 @@ func (c *collector) snapshot() Snapshot {
 	return s
 }
 
-func probeTCP(target string, timeout time.Duration) (float64, bool) {
+// resolveTargetIP resolves hostnames to an IP literal BEFORE timing so DNS lookup
+// latency never pollutes TCP RTT. IPv4 is preferred to avoid dual-stack drift jumps.
+func resolveTargetIP(ctx context.Context, target string) (string, error) {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(target))
+	if err != nil {
+		return "", err
+	}
+	if net.ParseIP(host) != nil {
+		return net.JoinHostPort(host, port), nil
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return "", fmt.Errorf("resolve %s failed", host)
+	}
+	chosen := addrs[0].IP
+	for _, a := range addrs {
+		if a.IP.To4() != nil {
+			chosen = a.IP
+			break
+		}
+	}
+	return net.JoinHostPort(chosen.String(), port), nil
+}
+
+func medianFloat64(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	cp := make([]float64, len(xs))
+	copy(cp, xs)
+	for i := 1; i < len(cp); i++ {
+		v := cp[i]
+		j := i - 1
+		for j >= 0 && cp[j] > v {
+			cp[j+1] = cp[j]
+			j--
+		}
+		cp[j+1] = v
+	}
+	m := len(cp) / 2
+	if len(cp)%2 == 1 {
+		return cp[m]
+	}
+	return (cp[m-1] + cp[m]) / 2.0
+}
+
+func probeTCPOnce(addr string, timeout time.Duration) (float64, bool) {
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", target, timeout)
+	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
 		return 0, false
 	}
 	_ = conn.Close()
 	ms := float64(time.Since(start).Microseconds()) / 1000.0
-	return round2(ms), true
+	return ms, true
+}
+
+func probeTCP(target string, timeout time.Duration) (float64, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	addr, err := resolveTargetIP(ctx, target)
+	cancel()
+	if err != nil {
+		return 0, false
+	}
+	const samples = 3
+	var okValues []float64
+	for i := 0; i < samples; i++ {
+		if ms, ok := probeTCPOnce(addr, timeout); ok {
+			okValues = append(okValues, ms)
+		}
+		if i+1 < samples {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if len(okValues) == 0 {
+		return 0, false
+	}
+	return round2(medianFloat64(okValues)), true
 }
 
 func buildDNSQuery(domain string) ([]byte, uint16) {
@@ -438,11 +507,14 @@ func (c *collector) runProbesOnce() {
 	}
 	timeout := time.Duration(cfg.TimeoutMS) * time.Millisecond
 	results := make([]ProbeSample, len(probes))
+	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for i, p := range probes {
 		wg.Add(1)
 		go func(idx int, target ProbeTarget) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			var ms float64
 			var ok bool
 			switch strings.ToLower(target.Type) {
@@ -522,7 +594,7 @@ func normalizeProbeConfig(cfg ProbeConfigFile) ProbeConfigFile {
 	if cfg.TimeoutMS > 10000 {
 		cfg.TimeoutMS = 10000
 	}
-	const maxProbes = 16
+	const maxProbes = 48
 	valid := make([]ProbeTarget, 0, len(cfg.Probes))
 	for _, p := range cfg.Probes {
 		if len(valid) >= maxProbes {
@@ -631,7 +703,7 @@ func sendReport(ctx context.Context, client *http.Client, pushURL, token, probes
 		return nil, err
 	}
 	defer resp.Body.Close()
-	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("report HTTP %d", resp.StatusCode)
 	}

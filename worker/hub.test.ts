@@ -159,25 +159,19 @@ const compiled = compileProbeTargets([
   {
     region: "北京",
     ct_tcp: "bj-ct.example.com:80",
-    ct_udp: "",
     cu_tcp: "invalid",
-    cu_udp: "1.2.3.4:53",
-    cm_tcp: "",
-    cm_udp: "",
+    cm_tcp: "bj-cm.example.com:80",
   },
   {
     region: "深圳",
     ct_tcp: "sz-ct.example.com:443",
-    ct_udp: "",
     cu_tcp: "",
-    cu_udp: "",
     cm_tcp: "",
-    cm_udp: "",
   },
 ])
 assert.deepEqual(compiled, [
   { id: 1, name: "北京 电信 TCP", type: "tcp", target: "bj-ct.example.com:80" },
-  { id: 2, name: "北京 联通 UDP", type: "udp-dns", target: "1.2.3.4:53" },
+  { id: 2, name: "北京 移动 TCP", type: "tcp", target: "bj-cm.example.com:80" },
   { id: 3, name: "深圳 电信 TCP", type: "tcp", target: "sz-ct.example.com:443" },
 ])
 const sanitizedProbes = sanitizeProbeConfig({
@@ -187,11 +181,8 @@ const sanitizedProbes = sanitizeProbeConfig({
     {
       region: "上海",
       ct_tcp: "sh-ct.example.com:80",
-      ct_udp: "bad",
-      cu_tcp: "",
-      cu_udp: "",
+      cu_tcp: "bad",
       cm_tcp: "",
-      cm_udp: "",
     },
   ],
 })

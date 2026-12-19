@@ -16,7 +16,7 @@ import {
   stripProbeProtocol,
   type ProbeCarrier,
 } from "@/lib/latency"
-import { convert, remaining, type Rates } from "@/lib/cost"
+import { convert, convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
   RATE_FLOOR, sinceSeen, snugRateAxis, trafficBytes, windows, withGaps,
@@ -208,7 +208,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   historyDays: number
   price: boolean
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
   tab?: TabKey
   onTab?: (tab: TabKey) => void
 }) {
@@ -798,8 +798,10 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   const both = (amount: number) => {
     const c = convert(amount, node.currency, rates)
     if (!c) return money(amount, node.currency)
-    const pair = primary === "CNY" ? [money(c.cny, "CNY"), money(c.usd, "USD")] : [money(c.usd, "USD"), money(c.cny, "CNY")]
-    return pair.join(" · ")
+    if (primary === "CNY") return `${money(c.cny, "CNY")} · ${money(c.usd, "USD")}`
+    if (primary === "USD") return `${money(c.usd, "USD")} · ${money(c.cny, "CNY")}`
+    const target = convertTo(amount, node.currency, primary, rates)
+    return `${target !== null ? money(target, primary) : money(c.cny, "CNY")} · ${money(c.cny, "CNY")}`
   }
   const billedIn = node.currency.toUpperCase()
   const used = monthUsage(node)
@@ -812,7 +814,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
       ? node.price > 0
         ? [
             { text: `${money(node.price, node.currency)} / ${cycle(node.billing_cycle)}` },
-            ...(billedIn === "CNY" || billedIn === "USD" ? [] : [{ text: `（≈ ${both(node.price)}）` }]),
+            ...(billedIn === primary ? [] : [{ text: `（≈ ${both(node.price)}）` }]),
           ]
         : [{ text: "免费" }]
       : []),

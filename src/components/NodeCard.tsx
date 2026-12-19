@@ -12,7 +12,7 @@ import { CardPing, type OpenNode } from "@/components/CardPing"
 import { Meter } from "@/components/Meter"
 import { TRAFFIC_WARN } from "@/lib/filter"
 import type { Node } from "@/lib/api"
-import { convert, remaining, type Rates } from "@/lib/cost"
+import { convert, convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
 import { bytes, cycle, daysUntil, FOREVER, money, osName, pair, percent, rate, sinceSeen, trafficBytes, uptime } from "@/lib/format"
 import { monthUsage } from "@/lib/traffic"
 import { cn } from "@/lib/utils"
@@ -185,13 +185,16 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
   billing_cycle: string
   days: number | null
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
 }) {
   const node = { price, currency, billing_cycle }
   const left = remaining(node, days)
   const code = currency.toUpperCase()
-  const pick = (both: { cny: number; usd: number }) => (primary === "CNY" ? money(both.cny, "CNY") : money(both.usd, "USD"))
-  const billed = node.price > 0 && code !== "CNY" && code !== "USD" ? convert(node.price, code, rates) : null
+  const pick = (amount: number, from = code) => {
+    const val = convertTo(amount, from, primary, rates)
+    return val !== null ? money(val, primary) : money(amount, from)
+  }
+  const billed = node.price > 0 && code !== primary && code !== "CNY" ? convert(node.price, code, rates) : null
   const worth = left === null ? null : convert(left, code, rates)
   return (
     <div className="mt-2.5 flex items-center justify-between gap-3 text-xs">
@@ -202,7 +205,7 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
         <TagIcon className="size-3 shrink-0 text-muted-foreground" />
         {node.price > 0 ? (
           <span className="truncate">
-            {billed ? `≈${pick(billed)}` : money(node.price, code)}
+            {billed ? `≈${pick(node.price)}` : money(node.price, code)}
             <span className="text-muted-foreground"> / {cycle(node.billing_cycle)}</span>
           </span>
         ) : (
@@ -215,7 +218,7 @@ const Price = memo(function Price({ price, currency, billing_cycle, days, rates,
           data-tip={`剩余 ${days} 天按当前价格折算${worth ? `：${money(worth.cny, "CNY")} ≈ ${money(worth.usd, "USD")}` : ""}`}
         >
           <span className="text-muted-foreground">剩余</span>
-          <span className="font-medium">{worth ? pick(worth) : money(left, code)}</span>
+          <span className="font-medium">{worth ? pick(left) : money(left, code)}</span>
         </span>
       )}
     </div>
@@ -280,7 +283,7 @@ export const NodeCard = memo(function NodeCard({ node, price, remarks, rates, pr
    */
   remarks: boolean
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
   onOpen: OpenNode
 }) {
   const m = node.metrics

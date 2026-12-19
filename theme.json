@@ -89,11 +89,23 @@
       "options": [
         {
           "value": "CNY",
-          "label": "人民币"
+          "label": "人民币 (CNY)"
         },
         {
           "value": "USD",
-          "label": "美元"
+          "label": "美元 (USD)"
+        },
+        {
+          "value": "GBP",
+          "label": "英镑 (GBP)"
+        },
+        {
+          "value": "EUR",
+          "label": "欧元 (EUR)"
+        },
+        {
+          "value": "JPY",
+          "label": "日元 (JPY)"
         }
       ]
     },

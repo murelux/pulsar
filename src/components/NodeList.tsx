@@ -9,7 +9,7 @@ import { NodeTable } from "@/components/NodeTable"
 import { Toolbar, type View } from "@/components/Toolbar"
 import type { Node } from "@/lib/api"
 import { countryName } from "@/lib/countries"
-import type { Rates } from "@/lib/cost"
+import type { PrimaryCurrency, Rates } from "@/lib/cost"
 import { NO_FILTERS, STATUSES, type Filters, type Status } from "@/lib/filter"
 import { cn } from "@/lib/utils"
 
@@ -56,7 +56,7 @@ export function NodeList({ nodes, groups, ungrouped, group, shown, counts, filte
   price: boolean
   ping: boolean
   rates: Rates
-  primary: "CNY" | "USD"
+  primary: PrimaryCurrency
   view: View
   onView: (view: View) => void
 }) {

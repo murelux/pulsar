@@ -102,12 +102,12 @@ const oversized = parseAgentSnapshot({
   ...raw,
   hostname: "a".repeat(500),
   os: "b".repeat(500),
-  probes: Array.from({ length: 30 }, (_, i) => ({ id: i + 1, name: `p${i}`, type: "tcp", ts: 1_760_000_000, latency: 10, ok: true })),
+  probes: Array.from({ length: 60 }, (_, i) => ({ id: i + 1, name: `p${i}`, type: "tcp", ts: 1_760_000_000, latency: 10, ok: true })),
 })
 assert.ok(oversized)
 assert.equal(oversized.hostname.length, 128)
 assert.equal(oversized.os.length, 128)
-assert.equal(oversized.probes.length, 16)
+assert.equal(oversized.probes.length, 48)
 
 // Custom billing reset day rolls month_key on the configured day (clamped to month length)
 assert.deepEqual(dateKeys(Date.parse("2026-12-14T12:00:00Z") / 1000, 15), { day: "2026-12-14", month: "2026-11" })

@@ -1,5 +1,5 @@
 // The price figures: run with `npm test`, as format.test.ts is.
-import { convert, cycleMonths, monthly, remaining, sum, type Rates } from "./cost.ts"
+import { convert, convertTo, cycleMonths, monthly, remaining, sum, type Rates } from "./cost.ts"
 import { keepRates, mergeRates, sameRates, withBuiltIn } from "./rates.ts"
 
 let failed = 0
@@ -43,6 +43,9 @@ eq(convert(70, "CNY", rates), { cny: 70, usd: 10 }, "人民币换成美元")
 eq(convert(1, "eur", rates), { cny: 8, usd: 8 / 7 }, "其他货币经人民币换算，代码不分大小写")
 eq(convert(1, "GBP", rates), null, "不知道汇率的不换算")
 eq(convert(1, "CNY", { ...rates, cny: {} }), null, "没有美元汇率时什么都不换算")
+eq(convertTo(100, "CNY", "GBP", { date: "2026-11-11", live: true, cny: { USD: 7, GBP: 9 } }), 100 / 9, "CNY 换算 GBP")
+eq(convertTo(10, "USD", "EUR", { date: "2026-11-11", live: true, cny: { USD: 7, EUR: 8 } }), 70 / 8, "USD 换算 EUR")
+eq(convertTo(500, "JPY", "JPY", rates), 500, "同币种原样返回")
 const items = [{ currency: "USD", amount: 10 }, { currency: "CNY", amount: 30 }, { currency: "GBP", amount: 2 }, { currency: "GBP", amount: 1 }]
 eq(sum(items, rates), { cny: 100, usd: 10 + 30 / 7, count: 2, missing: ["GBP"] }, "合计两种货币，换算不了的列出来")
 eq(sum([], rates), { cny: 0, usd: 0, count: 0, missing: [] }, "没有价格就没有合计")
