@@ -30,6 +30,8 @@ jobs:
             }
           '
       - run: |
+          sh -n public/install.sh agent/install.sh agent/deb/build-deb.sh agent/deb/build-apt-repo.sh
+      - run: |
           cd public/agent
           sha256sum -c pulsar-agent-linux-amd64.sha256 pulsar-agent-linux-arm64.sha256 probes.default.json.sha256
       - run: bun run lint

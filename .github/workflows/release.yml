@@ -24,11 +24,22 @@ jobs:
         run: |
           V=v$(bun -e 'console.log((await Bun.file("theme.json").json()).version)')
           [ "$GITHUB_REF_NAME" = "$V" ] || { echo "::error::tag $GITHUB_REF_NAME, theme.json $V"; exit 1; }
+      - name: Install dpkg tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev
       - working-directory: agent
         run: |
+          go vet ./...
           go test -v ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../public/agent/pulsar-agent-linux-amd64 .
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../public/agent/pulsar-agent-linux-arm64 .
+      - name: Build .deb packages
+        run: |
+          AGENT_VER="$(sed -n 's/^const version = "\([^"]*\)".*/\1/p' agent/main.go | head -n1)"
+          mkdir -p /tmp/pulsar-deb
+          sh agent/deb/build-deb.sh "$AGENT_VER" amd64 public/agent/pulsar-agent-linux-amd64 agent/probes.default.json /tmp/pulsar-deb
+          sh agent/deb/build-deb.sh "$AGENT_VER" arm64 public/agent/pulsar-agent-linux-arm64 agent/probes.default.json /tmp/pulsar-deb
       - working-directory: public/agent
         run: |
           sha256sum pulsar-agent-linux-amd64 > pulsar-agent-linux-amd64.sha256
@@ -48,6 +59,7 @@ jobs:
             public/agent/pulsar-agent-linux-amd64 public/agent/pulsar-agent-linux-amd64.sha256 \
             public/agent/pulsar-agent-linux-arm64 public/agent/pulsar-agent-linux-arm64.sha256 \
             public/agent/probes.default.json public/agent/probes.default.json.sha256 \
+            /tmp/pulsar-deb/*.deb \
             --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

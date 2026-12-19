@@ -2,7 +2,7 @@
   "name": "字景 · Glyphscape",
   "short": "inkpond",
   "description": "Monitor 五主题字符与写意水墨状态页：幽灵、锦鲤、墨竹、红梅、苍松五境切换，支持三网延迟与双币折算。",
-  "version": "1.2.34",
+  "version": "0.1.0",
   "author": "Ethan2258",
   "url": "https://github.com/murelux/pulsar",
   "config": [
