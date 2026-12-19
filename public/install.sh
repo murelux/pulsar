@@ -359,7 +359,8 @@ TasksMax=32
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
-  systemctl enable --now "$SERVICE_NAME"
+  systemctl enable "$SERVICE_NAME"
+  systemctl restart "$SERVICE_NAME"
   if [ -n "$TOKEN" ]; then
     echo "pulsar-agent running as systemd service in push mode -> ${PUSH_URL} (every ${INTERVAL}s)."
   else
