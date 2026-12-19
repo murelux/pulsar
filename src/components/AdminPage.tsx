@@ -1,0 +1,671 @@
+import { useCallback, useEffect, useState } from "react"
+
+import { BackIcon } from "@/components/icons"
+import { Card } from "@/components/ui/card"
+import {
+  adminCreateNode,
+  adminDeleteNode,
+  adminFetchMe,
+  adminFetchNodes,
+  adminFetchSettings,
+  adminRegenToken,
+  adminResetDefaults,
+  adminUpdateNode,
+  adminUpdateSettings,
+  type AdminNode,
+  type AdminSettings,
+} from "@/lib/admin"
+import { cn } from "@/lib/utils"
+
+const INPUT =
+  "h-9 w-full rounded-lg border bg-background/70 px-3 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-focus"
+const BTN =
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors outline-none hover:bg-secondary focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
+const BTN_PRIMARY =
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
+
+type NodeDraft = {
+  name: string
+  sort: string
+  public: boolean
+  country: string
+  group: string
+  public_remark: string
+  remark: string
+  price: string
+  currency: string
+  billing_cycle: string
+  expires_at: string
+  traffic_base: "1000" | "1024"
+  traffic_limit_gb: string
+  traffic_mode: string
+  traffic_reset_day: string
+  vpc_binding: string
+}
+
+function nodeToDraft(n: AdminNode): NodeDraft {
+  const base = n.traffic_base || 1024
+  return {
+    name: n.name,
+    sort: String(n.sort),
+    public: n.public,
+    country: n.country,
+    group: n.group,
+    public_remark: n.public_remark,
+    remark: n.remark,
+    price: String(n.price ?? 0),
+    currency: n.currency || "USD",
+    billing_cycle: n.billing_cycle || "monthly",
+    expires_at: n.expires_at ?? "",
+    traffic_base: base === 1000 ? "1000" : "1024",
+    traffic_limit_gb: n.traffic_limit ? String(Math.round((n.traffic_limit / base ** 3) * 100) / 100) : "0",
+    traffic_mode: n.traffic_mode || "sum",
+    traffic_reset_day: String(n.traffic_reset_day || 1),
+    vpc_binding: n.vpc_binding || "",
+  }
+}
+
+function draftToPayload(d: NodeDraft) {
+  const base = d.traffic_base === "1000" ? 1000 : 1024
+  const limitGb = Number(d.traffic_limit_gb)
+  return {
+    name: d.name.trim() || "New Node",
+    sort: Number(d.sort) || 0,
+    public: d.public,
+    country: d.country.trim().toUpperCase().slice(0, 2),
+    group: d.group.trim(),
+    public_remark: d.public_remark.trim(),
+    remark: d.remark.trim(),
+    price: Math.max(0, Number(d.price) || 0),
+    currency: (d.currency.trim() || "USD").toUpperCase().slice(0, 3),
+    billing_cycle: d.billing_cycle,
+    expires_at: d.expires_at.trim() || null,
+    traffic_base: base,
+    traffic_limit: Number.isFinite(limitGb) && limitGb > 0 ? Math.floor(limitGb * base ** 3) : 0,
+    traffic_mode: d.traffic_mode,
+    traffic_reset_day: Math.min(31, Math.max(1, Math.floor(Number(d.traffic_reset_day) || 1))),
+    vpc_binding: d.vpc_binding,
+  }
+}
+
+export function AdminPage() {
+  const [email, setEmail] = useState("")
+  const [nodes, setNodes] = useState<AdminNode[]>([])
+  const [settings, setSettings] = useState<AdminSettings | null>(null)
+  const [editingId, setEditingId] = useState<number | "new" | null>(null)
+  const [draft, setDraft] = useState<NodeDraft | null>(null)
+  const [revealedToken, setRevealedToken] = useState<{ nodeName: string; token: string } | null>(null)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    setError("")
+    try {
+      const [me, nodeRes, cfg] = await Promise.all([adminFetchMe(), adminFetchNodes(), adminFetchSettings()])
+      setEmail(me.email)
+      setNodes(nodeRes.nodes)
+      setSettings(cfg)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([adminFetchMe(), adminFetchNodes(), adminFetchSettings()])
+      .then(([me, nodeRes, cfg]) => {
+        if (!active) return
+        setEmail(me.email)
+        setNodes(nodeRes.nodes)
+        setSettings(cfg)
+      })
+      .catch((e: unknown) => {
+        if (!active) return
+        setError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const flash = (msg: string) => {
+    setNotice(msg)
+    setTimeout(() => setNotice((cur) => (cur === msg ? "" : cur)), 3500)
+  }
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      flash("已复制到剪贴板")
+    } catch {
+      flash("复制失败，请手动选择复制")
+    }
+  }
+
+  const startNew = () => {
+    setEditingId("new")
+    setDraft({
+      name: "",
+      sort: String(nodes.length + 1),
+      public: true,
+      country: "",
+      group: "",
+      public_remark: "",
+      remark: "",
+      price: "0",
+      currency: "USD",
+      billing_cycle: "monthly",
+      expires_at: "",
+      traffic_base: "1024",
+      traffic_limit_gb: "0",
+      traffic_mode: "sum",
+      traffic_reset_day: "1",
+      vpc_binding: "",
+    })
+  }
+
+  const startEdit = (n: AdminNode) => {
+    setEditingId(n.id)
+    setDraft(nodeToDraft(n))
+  }
+
+  const saveNode = async () => {
+    if (!draft) return
+    setBusy(true)
+    setError("")
+    try {
+      const payload = draftToPayload(draft)
+      if (editingId === "new") {
+        const res = await adminCreateNode(payload)
+        setNodes((cur) => [...cur, res.node].sort((a, b) => a.sort - b.sort || a.id - b.id))
+        setRevealedToken({ nodeName: res.node.name, token: res.token })
+        flash(`已添加节点「${res.node.name}」`)
+      } else if (typeof editingId === "number") {
+        const updated = await adminUpdateNode(editingId, payload)
+        setNodes((cur) => cur.map((n) => (n.id === updated.id ? updated : n)).sort((a, b) => a.sort - b.sort || a.id - b.id))
+        flash(`已保存「${updated.name}」`)
+      }
+      setEditingId(null)
+      setDraft(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeNode = async (n: AdminNode) => {
+    if (!confirm(`确定删除节点「${n.name}」及其全部历史数据吗？`)) return
+    setBusy(true)
+    setError("")
+    try {
+      await adminDeleteNode(n.id)
+      setNodes((cur) => cur.filter((x) => x.id !== n.id))
+      if (editingId === n.id) {
+        setEditingId(null)
+        setDraft(null)
+      }
+      flash(`已删除「${n.name}」`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const rotateToken = async (n: AdminNode) => {
+    if (!confirm(`重新生成「${n.name}」的推送令牌后，旧令牌将立即失效，确定继续吗？`)) return
+    setBusy(true)
+    setError("")
+    try {
+      const res = await adminRegenToken(n.id)
+      setNodes((cur) => cur.map((x) => (x.id === res.node.id ? res.node : x)))
+      setRevealedToken({ nodeName: res.node.name, token: res.token })
+      flash(`已重置「${res.node.name}」推送令牌`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveSettings = async () => {
+    if (!settings) return
+    setBusy(true)
+    setError("")
+    try {
+      const saved = await adminUpdateSettings({
+        site_name: settings.site_name,
+        history_days: settings.history_days,
+        theme_config: settings.theme_config,
+      })
+      setSettings(saved)
+      try {
+        localStorage.removeItem("inkpond:config")
+      } catch {
+        // Ignore storage errors.
+      }
+      flash("站点与主题设置已保存")
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const resetAll = async () => {
+    if (!confirm("将站点设置恢复为默认配置吗？节点实时数据与历史记录会完整保留。")) return
+    setBusy(true)
+    setError("")
+    try {
+      const saved = await adminResetDefaults()
+      setSettings(saved)
+      await reload()
+      flash("已恢复默认配置")
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const origin = typeof location !== "undefined" ? location.origin : ""
+  const installCmd = revealedToken
+    ? `curl -fsSL ${origin}/install.sh | sudo sh -s -- --token ${revealedToken.token}`
+    : ""
+
+  return (
+    <div className="mx-auto flex min-h-svh w-full max-w-[1120px] flex-col gap-6 px-4 py-6 sm:px-6">
+      <header className="flex flex-wrap items-center gap-3 border-b pb-4">
+        <a href="/" className={BTN}>
+          <BackIcon className="size-4" />
+          返回状态页
+        </a>
+        <h1 className="mr-auto text-lg font-semibold">Pulsar 管理后台</h1>
+        {email && <span className="text-xs text-muted-foreground">{email}</span>}
+        <a href="/cdn-cgi/access/logout" className={BTN}>
+          退出登录
+        </a>
+      </header>
+
+      {error && (
+        <div role="alert" className="rounded-lg border border-hot/40 bg-hot/10 px-4 py-2.5 text-sm text-hot">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="rounded-lg border border-online/40 bg-online/10 px-4 py-2.5 text-sm text-online">
+          {notice}
+        </div>
+      )}
+
+      {revealedToken && (
+        <Card className="flex-col gap-3 border-marker/50 bg-card p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">「{revealedToken.nodeName}」推送安装命令（仅显示一次）</h2>
+            <button type="button" className={BTN} onClick={() => setRevealedToken(null)}>
+              关闭
+            </button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            服务器仅保存 SHA-256 哈希，关闭后无法再次查看明文令牌。请在目标服务器执行以下命令安装（每秒实时上报，支持 Docker 优先与 systemd 回退）：
+          </p>
+          <pre className="overflow-x-auto rounded-lg border bg-background/80 p-3 font-mono text-xs">{installCmd}</pre>
+          <div className="flex gap-2">
+            <button type="button" className={BTN_PRIMARY} onClick={() => void copyText(installCmd)}>
+              复制安装命令
+            </button>
+            <button type="button" className={BTN} onClick={() => void copyText(revealedToken.token)}>
+              仅复制令牌
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {loading ? (
+        <p className="py-12 text-center text-sm text-muted-foreground">加载中…</p>
+      ) : (
+        <>
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-semibold">服务器节点（{nodes.length}）</h2>
+              <button type="button" className={BTN_PRIMARY} onClick={startNew} disabled={busy}>
+                新增节点
+              </button>
+            </div>
+
+            {draft && (
+              <Card className="flex-col gap-4 bg-card p-4 sm:p-5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold">{editingId === "new" ? "新增节点" : `编辑节点 #${editingId}`}</h3>
+                  <button
+                    type="button"
+                    className={BTN}
+                    onClick={() => {
+                      setEditingId(null)
+                      setDraft(null)
+                    }}
+                  >
+                    取消
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">名称</span>
+                    <input className={INPUT} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="例如 Tokyo-1" />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">国家代码（ISO-2）</span>
+                    <input className={INPUT} value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} placeholder="JP / US / DE" maxLength={2} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">分组</span>
+                    <input className={INPUT} value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="亚太 / 欧洲" />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">排序</span>
+                    <input className={INPUT} type="number" value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">价格</span>
+                    <input className={INPUT} type="number" step="0.01" min="0" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">币种</span>
+                    <input className={INPUT} value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value })} maxLength={3} placeholder="USD / CNY" />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">计费周期</span>
+                    <select className={INPUT} value={draft.billing_cycle} onChange={(e) => setDraft({ ...draft, billing_cycle: e.target.value })}>
+                      <option value="monthly">月付</option>
+                      <option value="quarterly">季付</option>
+                      <option value="semiannual">半年付</option>
+                      <option value="yearly">年付</option>
+                      <option value="biennial">两年付</option>
+                      <option value="triennial">三年付</option>
+                      <option value="once">一次性</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">到期日期</span>
+                    <input className={INPUT} type="date" value={draft.expires_at} onChange={(e) => setDraft({ ...draft, expires_at: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">月流量限额（GB，0 不限）</span>
+                    <input className={INPUT} type="number" min="0" step="1" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">流量统计方式</span>
+                    <select className={INPUT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
+                      <option value="sum">双向合计</option>
+                      <option value="max">取大值</option>
+                      <option value="up">仅上行</option>
+                      <option value="down">仅下行</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">单位进制</span>
+                    <select className={INPUT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
+                      <option value="1024">1024 (GiB)</option>
+                      <option value="1000">1000 (GB)</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">重置日（1-31）</span>
+                    <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs sm:col-span-2">
+                    <span className="text-muted-foreground">公开备注</span>
+                    <input className={INPUT} value={draft.public_remark} onChange={(e) => setDraft({ ...draft, public_remark: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs sm:col-span-2">
+                    <span className="text-muted-foreground">私有备注（仅后台可见）</span>
+                    <input className={INPUT} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} />
+                  </label>
+                  {settings && settings.vpc_bindings.length > 0 && (
+                    <label className="space-y-1 text-xs sm:col-span-2">
+                      <span className="text-muted-foreground">可选 VPC 拉取绑定</span>
+                      <select className={INPUT} value={draft.vpc_binding} onChange={(e) => setDraft({ ...draft, vpc_binding: e.target.value })}>
+                        <option value="">不使用（仅推送模式）</option>
+                        {settings.vpc_bindings.map((b) => (
+                          <option key={b} value={b}>{b}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label className="flex items-center gap-2 pt-4 text-xs">
+                    <input type="checkbox" checked={draft.public} onChange={(e) => setDraft({ ...draft, public: e.target.checked })} />
+                    <span>公开显示在状态页</span>
+                  </label>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" className={BTN_PRIMARY} onClick={() => void saveNode()} disabled={busy}>
+                    保存节点
+                  </button>
+                </div>
+              </Card>
+            )}
+
+            <div className="grid gap-3">
+              {nodes.length === 0 ? (
+                <Card className="bg-card p-6 text-center text-sm text-muted-foreground">
+                  暂无节点。点击右上角「新增节点」生成专属安装命令。
+                </Card>
+              ) : (
+                nodes.map((n) => (
+                  <Card key={n.id} className="flex-wrap items-center justify-between gap-3 bg-card p-4">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className={cn("size-2 rounded-full", n.online ? "bg-online" : "bg-offline")} />
+                        <span className="font-medium">{n.name}</span>
+                        {n.country && <span className="text-xs text-muted-foreground">{n.country}</span>}
+                        {n.group && <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px]">{n.group}</span>}
+                        {!n.public && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">隐藏</span>}
+                        {n.vpc_binding && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">{n.vpc_binding}</span>}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        #{n.id} · {n.price > 0 ? `${n.price} ${n.currency}/${n.billing_cycle}` : "未填价格"}
+                        {n.expires_at ? ` · 到期 ${n.expires_at}` : ""}
+                        {n.has_token ? " · 已配置推送令牌" : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className={BTN} onClick={() => startEdit(n)} disabled={busy}>
+                        编辑
+                      </button>
+                      <button type="button" className={BTN} onClick={() => void rotateToken(n)} disabled={busy}>
+                        {n.has_token ? "重置令牌" : "生成令牌"}
+                      </button>
+                      <button type="button" className={cn(BTN, "text-hot hover:border-hot/40")} onClick={() => void removeNode(n)} disabled={busy}>
+                        删除
+                      </button>
+                    </div>
+                  </Card>
+                ))
+              )}
+            </div>
+          </section>
+
+          {settings && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-base font-semibold">站点与主题设置</h2>
+                <div className="flex gap-2">
+                  <button type="button" className={BTN} onClick={() => void resetAll()} disabled={busy}>
+                    恢复默认
+                  </button>
+                  <button type="button" className={BTN_PRIMARY} onClick={() => void saveSettings()} disabled={busy}>
+                    保存设置
+                  </button>
+                </div>
+              </div>
+              <Card className="flex-col gap-4 bg-card p-4 sm:p-5">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">站点名称</span>
+                    <input className={INPUT} value={settings.site_name} onChange={(e) => setSettings({ ...settings, site_name: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">默认场景</span>
+                    <select
+                      className={INPUT}
+                      value={settings.theme_config.scene}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          theme_config: { ...settings.theme_config, scene: e.target.value as AdminSettings["theme_config"]["scene"] },
+                        })
+                      }
+                    >
+                      <option value="wraith">幽灵</option>
+                      <option value="pond">锦鲤</option>
+                      <option value="bamboo">墨竹</option>
+                      <option value="plum">红梅</option>
+                      <option value="pine">苍松</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">主要货币</span>
+                    <select
+                      className={INPUT}
+                      value={settings.theme_config.primary_currency}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          theme_config: { ...settings.theme_config, primary_currency: e.target.value === "USD" ? "USD" : "CNY" },
+                        })
+                      }
+                    >
+                      <option value="CNY">CNY 人民币</option>
+                      <option value="USD">USD 美元</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">锦鲤数量</span>
+                    <select
+                      className={INPUT}
+                      value={settings.theme_config.pond_fish}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          theme_config: { ...settings.theme_config, pond_fish: e.target.value as "auto" | "few" | "many" },
+                        })
+                      }
+                    >
+                      <option value="auto">自动</option>
+                      <option value="few">稀疏</option>
+                      <option value="many">繁密</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">竹影疏密</span>
+                    <select
+                      className={INPUT}
+                      value={settings.theme_config.bamboo_density}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          theme_config: { ...settings.theme_config, bamboo_density: e.target.value as "sparse" | "medium" | "lush" },
+                        })
+                      }
+                    >
+                      <option value="sparse">疏朗</option>
+                      <option value="medium">适中</option>
+                      <option value="lush">繁茂</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">延迟色块范围</span>
+                    <select
+                      className={INPUT}
+                      value={settings.theme_config.ping_hours}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          theme_config: { ...settings.theme_config, ping_hours: e.target.value as "1" | "6" | "24" },
+                        })
+                      }
+                    >
+                      <option value="1">最近 1 小时</option>
+                      <option value="6">最近 6 小时</option>
+                      <option value="24">最近 24 小时</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs sm:col-span-2">
+                    <span className="text-muted-foreground">三网探测点名称（逗号分隔）</span>
+                    <input
+                      className={INPUT}
+                      value={settings.theme_config.ping_probes}
+                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, ping_probes: e.target.value } })}
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-muted-foreground">墨竹竖排题跋（留空不显示）</span>
+                    <input
+                      className={INPUT}
+                      value={settings.theme_config.inscription}
+                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, inscription: e.target.value } })}
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs sm:col-span-3">
+                    <span className="text-muted-foreground">页首公告</span>
+                    <textarea
+                      className={cn(INPUT, "h-16 py-2")}
+                      value={settings.theme_config.notice}
+                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, notice: e.target.value } })}
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs sm:col-span-3">
+                    <span className="text-muted-foreground">页脚文字</span>
+                    <input
+                      className={INPUT}
+                      value={settings.theme_config.footer}
+                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, footer: e.target.value } })}
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1 text-xs">
+                  {(
+                    [
+                      ["pond", "启用背景场景"],
+                      ["pond_feed", "锦鲤点击投喂"],
+                      ["show_summary", "显示总览"],
+                      ["show_globe", "显示地球仪/地区"],
+                      ["show_toolbar", "显示搜索排序"],
+                      ["show_price", "显示价格"],
+                      ["show_cost", "显示支出统计"],
+                      ["live_rates", "启用实时汇率"],
+                      ["show_ping", "显示三网延迟"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={settings.theme_config[key]}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            theme_config: { ...settings.theme_config, [key]: e.target.checked },
+                          })
+                        }
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </Card>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

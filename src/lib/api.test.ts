@@ -1,0 +1,190 @@
+/// <reference types="node" />
+import assert from "node:assert/strict"
+import { api, backfill, groupsOf, history, reuseNodes, safeNodes, sample, speedHistory, throughput, Unwanted, widestGap, type Node } from "./api.ts"
+
+const node = { id: 1, metrics: { uptime: 100, cpu: 1, load: [0.1, 0.2, 0.3],
+  mem_total: 1024, mem_used: 512, swap_total: 0, swap_used: 0, disk_total: 2048, disk_used: 1024,
+  net_rx: 10, net_tx: 20, total_rx: 100, total_tx: 200, month_rx: 50, month_tx: 100,
+  tcp: 3, udp: 4, procs: 20 } } as Node
+assert.equal(safeNodes([node])[0], node)
+for (const patch of [{ load: null }, { load: [1, "bad", 3] }, { cpu: "bad" }, { net_rx: Infinity }]) {
+  const bad = { ...node, metrics: { ...node.metrics, ...patch } } as unknown as Node
+  const result = safeNodes([bad, node])
+  assert.equal(result[0].metrics, null)
+  assert.equal(result[1], node)
+}
+console.log("invalid live reports are isolated")
+
+// A report that says what the last one said keeps the last one's object, load
+// averages and all, so its card can skip drawing; a quiet node's count of
+// seconds since it was seen does too until it crosses a minute.
+{
+  const copy = () => structuredClone(node)
+  const previous = new Map([[1, node]])
+  assert.equal(reuseNodes(previous, [copy()])[0], node)
+  const moved = { ...copy(), metrics: { ...copy().metrics!, load: [0.1, 0.2, 0.4] } } as Node
+  assert.equal(reuseNodes(previous, [moved])[0], moved)
+  const quiet = { ...copy(), metrics: null, online: false, last_seen_ago: 125 } as Node
+  const quietBefore = new Map([[1, quiet]])
+  assert.equal(reuseNodes(quietBefore, [{ ...quiet, last_seen_ago: 179 }])[0], quiet)
+  const minuteLater = { ...quiet, last_seen_ago: 180 }
+  assert.equal(reuseNodes(quietBefore, [minuteLater])[0], minuteLater)
+  const neverSeen = { ...quiet, last_seen_ago: null }
+  assert.equal(reuseNodes(quietBefore, [neverSeen])[0], neverSeen)
+}
+console.log("unchanged reports keep their objects")
+
+// Tabs follow the node order; ungrouped nodes and a hub without the field add none.
+assert.deepEqual(groupsOf([{ group: "东京" }, { group: "" }, {}, { group: "香港" }, { group: "东京" }]), ["东京", "香港"])
+console.log("groups follow the node order")
+
+// Throughput is kept per node, so any selection of them has its own line, and a
+// node that is not reporting adds nothing to it.
+const live = (id: number, rx: number) => ({ ...node, id, online: true, metrics: { ...node.metrics!, net_rx: rx, net_tx: 0 } }) as Node
+sample([live(1, 5), live(2, 7), { ...live(3, 9), online: false }])
+sample([live(2, 1)])
+assert.equal(speedHistory.length, 2)
+assert.deepEqual(throughput([1, 2, 3]).map((s) => s.rx), [12, 1])
+assert.deepEqual(throughput([1]).map((s) => s.rx), [5, 0])
+assert.deepEqual(throughput([]).map((s) => s.rx), [0, 0])
+console.log("throughput is kept per node")
+
+// A timeout is retried, since the next attempt may take a live connection; a
+// read cut off by it reads as a network failure, never as the browser's message.
+{
+  let calls = 0
+  const timeout = () => new DOMException("signal timed out", "TimeoutError")
+  globalThis.fetch = async () => {
+    if (++calls < 3) throw timeout()
+    return { ok: true, status: 200, json: async () => ({ nodes: [] }) } as unknown as Response
+  }
+  assert.deepEqual(await api("/nodes"), { nodes: [] })
+  assert.equal(calls, 3)
+  globalThis.fetch = async () => {
+    throw timeout()
+  }
+  await assert.rejects(api("/nodes"), { status: 0, message: "网络连接失败，稍后再试" })
+  globalThis.fetch = async () =>
+    ({ ok: false, status: 503, headers: new Headers({ "content-type": "text/plain" }), text: async () => { throw new DOMException("aborted", "AbortError") } }) as unknown as Response
+  await assert.rejects(api("/nodes"), { status: 0 })
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => JSON.parse("<html>") }) as unknown as Response
+  await assert.rejects(api("/nodes"), { status: 200, message: "收到的不是状态数据，稍后再试" })
+  console.log("timeouts are retried and read as network failures")
+}
+
+// Foreground priority history queries cut ahead of queued background ones.
+{
+  const started: string[] = []
+  const gates: (() => void)[] = []
+  globalThis.fetch = (async (url: string) => {
+    started.push(url)
+    await new Promise<void>((r) => gates.push(r))
+    return { ok: true, status: 200, json: async () => ({}) }
+  }) as unknown as typeof fetch
+  const p1 = history("/bg1")
+  const p2 = history("/bg2")
+  const p3 = history("/bg3")
+  const p4 = history("/fg", { rank: "high" })
+  while (gates.length < 2) await new Promise((r) => setTimeout(r, 1))
+  gates.shift()!()
+  gates.shift()!()
+  await Promise.all([p1, p2])
+  while (gates.length < 2) await new Promise((r) => setTimeout(r, 1))
+  gates.shift()!()
+  gates.shift()!()
+  await Promise.all([p3, p4])
+  assert.deepEqual(started, ["/api/bg1", "/api/bg2", "/api/fg", "/api/bg3"])
+  console.log("priority history queries jump the queue")
+}
+
+// The fill waits behind the cards; a card scrolled past before its turn is dropped.
+{
+  const started: string[] = []
+  const gates: (() => void)[] = []
+  globalThis.fetch = (async (url: string) => {
+    started.push(url)
+    await new Promise<void>((r) => gates.push(r))
+    return { ok: true, status: 200, json: async () => ({}) }
+  }) as unknown as typeof fetch
+  let near = true
+  const busy = [history("/a"), history("/b")]
+  const fill = history("/fill", { rank: "low" })
+  const gone = history("/gone", { wanted: () => near })
+  const card = history("/card")
+  const page = history("/page", { rank: "high" })
+  near = false
+  const release = async (n: number) => {
+    while (gates.length < n) await new Promise((r) => setTimeout(r, 1))
+    for (let i = 0; i < n; i++) gates.shift()!()
+  }
+  await release(2)
+  await Promise.all(busy)
+  await assert.rejects(gone, Unwanted)
+  await release(2)
+  await Promise.all([page, card])
+  await release(1)
+  await fill
+  assert.deepEqual(started, ["/api/a", "/api/b", "/api/page", "/api/card", "/api/fill"])
+  console.log("history ranks: page, cards, fill; unwanted cards dropped")
+}
+
+// The fill is asked for only where the line misses a minute.
+{
+  speedHistory.length = 0
+  const t0 = 1_000_000_000_000
+  for (let at = t0; at <= t0 + 600_000; at += 2_000) sample([node], at)
+  assert.ok(widestGap(t0, t0 + 601_000) <= 60_000, "a full line has no gap")
+  assert.equal(widestGap(t0, t0 + 700_000), 100_000, "a hidden spell at the end")
+  speedHistory.splice(100, 60)
+  assert.equal(widestGap(t0, t0 + 601_000), 122_000, "a hole in the middle")
+  speedHistory.length = 0
+  assert.equal(widestGap(t0, t0 + 600_000), 600_000, "an empty line is all gap")
+  console.log("the fill looks for gaps first")
+}
+
+// A fill asked for while one runs runs after it, not never.
+{
+  speedHistory.length = 0
+  const started: string[] = []
+  const gates: (() => void)[] = []
+  globalThis.fetch = (async (url: string) => {
+    started.push(url)
+    await new Promise<void>((r) => gates.push(r))
+    return { ok: true, status: 200, json: async () => ({ metrics: [] }) }
+  }) as unknown as typeof fetch
+  const now = Date.now()
+  const first = backfill([1], now - 600_000, now)
+  const second = backfill([2], now - 300_000, now)
+  while (gates.length < 1) await new Promise((r) => setTimeout(r, 1))
+  assert.equal(started.length, 1, "one fill at a time")
+  gates.shift()!()
+  for (let i = 0; gates.length < 1; i++) {
+    assert.ok(i < 500, "the second fill never started")
+    await new Promise((r) => setTimeout(r, 1))
+  }
+  gates.shift()!()
+  await Promise.all([first, second])
+  assert.deepEqual(started.map((u) => u.split("?")[0]), ["/api/nodes/1/metrics", "/api/nodes/2/metrics"])
+  console.log("a fill asked for during another runs after it")
+}
+
+// A failing backfill drops its remaining queued node requests instead of draining all of them.
+{
+  speedHistory.length = 0
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls++
+    return {
+      ok: false,
+      status: 404,
+      headers: new Headers({ "content-type": "text/plain" }),
+      text: async () => "not found",
+    }
+  }) as unknown as typeof fetch
+  const now = Date.now()
+  await backfill([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], now - 600_000, now)
+  // Give the history pump a tick to ensure no queued jobs remain running.
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(calls <= 2, `expected aborted backfill to issue at most 2 requests, got ${calls}`)
+  console.log("failed backfill drops remaining queued requests")
+}

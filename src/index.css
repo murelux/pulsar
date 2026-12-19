@@ -1,0 +1,603 @@
+/* Scan this app's own source and nothing else. Tailwind's automatic detection
+   walks the whole repository, turning a word in an unrelated file into a utility
+   class in the shipped stylesheet. */
+@import "tailwindcss" source(none);
+@source "../index.html";
+@source "../src/App.tsx";
+@source "../src/components";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Default tokens match the ghost realm (`wraith`) so even before a family class
+   resolves, the site opens on Pulsar's default grey-green overcast/moonless look. */
+:root {
+  color-scheme: light;
+  --radius: 0.75rem;
+  --background: #b8bfbd;
+  --foreground: #151918;
+  --card: #d2d7d5;
+  --card-foreground: #151918;
+  --popover: #dce0de;
+  --primary: #151918;
+  --primary-foreground: #d2d7d5;
+  --secondary: #c2c8c6;
+  --secondary-foreground: #151918;
+  --muted: #c2c8c6;
+  --muted-foreground: #323937;
+  --accent: #c2c8c6;
+  --accent-foreground: #151918;
+  --border: rgb(16 20 19 / 16%);
+  --ring: #6c7570;
+  --hot: #852626;
+  --destructive: #852626;
+  --warn: #5e450c;
+  --online: #2f6a4c;
+  --offline: #5f6763;
+  --ink: #1d2321;
+  --rx: #2f5a92;
+  --tx: #7a4a7a;
+  --chart-1: #2f5a92;
+  --chart-2: #7a4a7a;
+  --chart-3: #7a5d18;
+  --chart-4: #2f6a4c;
+  --chart-5: #55558f;
+  --globe: #cdd3d1;
+  --globe-land: #1d2321;
+  --marker: #2f5a92;
+  --corner-ink: transparent;
+  --corner-ink-hover: transparent;
+  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "FangSong", "SimSun", Georgia, serif;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #060808;
+  --foreground: #e6e9e8;
+  --card: #111413;
+  --card-foreground: #e6e9e8;
+  --popover: #161a19;
+  --primary: #e6e9e8;
+  --primary-foreground: #111413;
+  --secondary: #1b201e;
+  --secondary-foreground: #e6e9e8;
+  --muted: #1b201e;
+  --muted-foreground: #96a09c;
+  --accent: #1b201e;
+  --accent-foreground: #e6e9e8;
+  --border: rgb(230 236 233 / 10%);
+  --ring: #66706c;
+  --hot: #e07a7a;
+  --destructive: #e07a7a;
+  --warn: #d8b26a;
+  --online: #7fc6a0;
+  --offline: #66706c;
+  --ink: #d3dad7;
+  --rx: #9cb8e6;
+  --tx: #caa0d6;
+  --chart-1: #9cb8e6;
+  --chart-2: #caa0d6;
+  --chart-3: #d8b26a;
+  --chart-4: #7fc6a0;
+  --chart-5: #a9a9e6;
+  --globe: #101312;
+  --globe-land: #d8dfdc;
+  --marker: #b8d0ff;
+  --corner-ink: transparent;
+  --corner-ink-hover: transparent;
+}
+
+/* Koi pond palette (`pond`): warm paper and ink after vendor/ascii-pond. */
+:root.pond:not(.dark) {
+  --radius: 0.75rem;
+  --background: #f5f4f1;
+  --foreground: #262523;
+  --card: #fdfcfa;
+  --card-foreground: #262523;
+  --popover: #fdfcfa;
+  --primary: #262523;
+  --primary-foreground: #fdfcfa;
+  --secondary: #ebe8e2;
+  --secondary-foreground: #262523;
+  --muted: #ebe8e2;
+  --muted-foreground: #68635c;
+  --accent: #ebe8e2;
+  --accent-foreground: #262523;
+  --border: rgb(38 37 35 / 11%);
+  --ring: #a39e96;
+  --hot: #b84a32;
+  --destructive: #b84a32;
+  --warn: #8a5f14;
+  --online: #5f8a52;
+  --offline: #8f8a83;
+  --ink: #3b3936;
+  --rx: #4f7ea6;
+  --tx: #c8623f;
+  --chart-1: #4f7ea6;
+  --chart-2: #c8623f;
+  --chart-3: #a8841a;
+  --chart-4: #6b8f5e;
+  --chart-5: #8a74b0;
+  --globe: #ece8e1;
+  --globe-land: #3b3936;
+  --marker: #c8623f;
+}
+
+:root.pond.dark {
+  --radius: 0.75rem;
+  --background: #1a1917;
+  --foreground: #f2ece5;
+  --card: #232120;
+  --card-foreground: #f2ece5;
+  --popover: #2a2826;
+  --primary: #efe8e1;
+  --primary-foreground: #1f1d1b;
+  --secondary: #2f2d2a;
+  --secondary-foreground: #f2ece5;
+  --muted: #2f2d2a;
+  --muted-foreground: #a8a198;
+  --accent: #2f2d2a;
+  --accent-foreground: #f2ece5;
+  --border: rgb(255 247 240 / 10%);
+  --ring: #7a746d;
+  --hot: #e58a6c;
+  --destructive: #e58a6c;
+  --warn: #dcb062;
+  --online: #8db57c;
+  --offline: #7d776f;
+  --ink: #ded7d0;
+  --rx: #8fb6d8;
+  --tx: #e08b6e;
+  --chart-1: #8fb6d8;
+  --chart-2: #e08b6e;
+  --chart-3: #e2bd6a;
+  --chart-4: #9fc48e;
+  --chart-5: #b7a5e0;
+  --globe: #24221f;
+  --globe-land: #e6ded4;
+  --marker: #e8906f;
+}
+
+/* Winter Trio ink-wash palette (`ink`): Xuan paper, pine-soot ink, cinnabar seal. */
+:root.ink:not(.dark) {
+  --radius: 0.5rem;
+  --background: #f6f2e8;
+  --foreground: #1e1d1a;
+  --card: #fbf8f1;
+  --card-foreground: #1e1d1a;
+  --popover: #fdfaf4;
+  --primary: #1e1d1a;
+  --primary-foreground: #fbf8f1;
+  --secondary: #ece6d8;
+  --secondary-foreground: #1e1d1a;
+  --muted: #ece6d8;
+  --muted-foreground: #635e54;
+  --accent: #e7e0d0;
+  --accent-foreground: #1e1d1a;
+  --border: rgb(38 35 28 / 12%);
+  --ring: #9b9384;
+  --hot: #b5382a;
+  --destructive: #b5382a;
+  --warn: #946319;
+  --online: #4a6b4e;
+  --offline: #8c8578;
+  --ink: #34312c;
+  --rx: #3d6478;
+  --tx: #b54a35;
+  --chart-1: #3d6478;
+  --chart-2: #b54a35;
+  --chart-3: #9c7420;
+  --chart-4: #4f7354;
+  --chart-5: #786796;
+  --globe: #ece6d8;
+  --globe-land: #34312c;
+  --marker: #b5382a;
+  --corner-ink: rgb(38 35 28 / 26%);
+  --corner-ink-hover: rgb(181 56 42 / 55%);
+}
+
+:root.ink.dark {
+  --radius: 0.5rem;
+  --background: #141513;
+  --foreground: #ece7dc;
+  --card: #1c1d1a;
+  --card-foreground: #ece7dc;
+  --popover: #232420;
+  --primary: #ece7dc;
+  --primary-foreground: #191a17;
+  --secondary: #272824;
+  --secondary-foreground: #ece7dc;
+  --muted: #272824;
+  --muted-foreground: #9d988c;
+  --accent: #2c2d28;
+  --accent-foreground: #ece7dc;
+  --border: rgb(236 231 220 / 11%);
+  --ring: #7c776b;
+  --hot: #d86452;
+  --destructive: #d86452;
+  --warn: #d4a85a;
+  --online: #7ca382;
+  --offline: #7c786e;
+  --ink: #dad4c8;
+  --rx: #7fa6bd;
+  --tx: #d87a66;
+  --chart-1: #7fa6bd;
+  --chart-2: #d87a66;
+  --chart-3: #d9b263;
+  --chart-4: #88b08d;
+  --chart-5: #a899cf;
+  --globe: #232420;
+  --globe-land: #dad4c8;
+  --marker: #d86452;
+  --corner-ink: rgb(236 231 220 / 22%);
+  --corner-ink-hover: rgb(216 100 82 / 55%);
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-mono: var(--mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-focus: color-mix(in srgb, var(--foreground) 60%, transparent);
+  --color-hot: var(--hot);
+  --color-warn: var(--warn);
+  --color-online: var(--online);
+  --color-offline: var(--offline);
+  --color-ink: var(--ink);
+  --color-rx: var(--rx);
+  --color-tx: var(--tx);
+  --color-marker: var(--marker);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
+@layer base {
+  * { @apply border-border outline-focus; }
+  html { scrollbar-gutter: stable; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "palt";
+  }
+  ::selection { background: color-mix(in srgb, var(--foreground) 18%, transparent); }
+  :root.ink ::selection { background: color-mix(in srgb, var(--marker) 20%, transparent); }
+}
+
+/* Subtle Xuan-paper fiber grain exclusively on the Winter Trio `ink` themes. */
+:root.ink body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.036;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+:root.ink.dark body::before {
+  opacity: 0.026;
+}
+
+.font-serif-ink {
+  font-family: var(--serif);
+}
+
+/* Classical Xuan-paper scroll brackets applied automatically to Card shells in `ink` mode. */
+:root.ink [data-slot="card"] {
+  position: relative;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--background) 65%, transparent),
+    0 1px 2px rgb(24 22 18 / 4%);
+  background-image:
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink)),
+    linear-gradient(var(--corner-ink), var(--corner-ink));
+  background-size:
+    7px 1px, 1px 7px,
+    7px 1px, 1px 7px,
+    7px 1px, 1px 7px,
+    7px 1px, 1px 7px;
+  background-position:
+    left 4px top 4px, left 4px top 4px,
+    right 4px top 4px, right 4px top 4px,
+    left 4px bottom 4px, left 4px bottom 4px,
+    right 4px bottom 4px, right 4px bottom 4px;
+  background-repeat: no-repeat;
+  transition: border-color 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
+}
+
+:root.ink [data-slot="card"][role="button"]:hover {
+  --corner-ink: var(--corner-ink-hover);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--background) 55%, transparent),
+    0 4px 14px -6px rgb(24 22 18 / 12%);
+}
+
+:root.ink.dark [data-slot="card"] {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 250 240 / 3%),
+    0 1px 3px rgb(0 0 0 / 26%);
+}
+
+:root.ink.dark [data-slot="card"][role="button"]:hover {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 250 240 / 5%),
+    0 6px 18px -6px rgb(0 0 0 / 48%);
+}
+
+/* Cinnabar seal stamp (朱砂方印). */
+.ink-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding-inline: 0.2rem;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--marker) 78%, transparent);
+  background: color-mix(in srgb, var(--marker) 10%, transparent);
+  color: var(--marker);
+  font-family: var(--serif);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--marker) 18%, transparent);
+}
+
+.ink-seal-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding-inline: 0.22rem;
+  border-radius: 3px;
+  background: var(--marker);
+  color: var(--card);
+  font-family: var(--serif);
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--card) 30%, transparent);
+}
+
+.ink-divider {
+  border: 0;
+  height: 1px;
+  background: linear-gradient(to right, transparent, var(--border) 12%, var(--border) 88%, transparent);
+}
+
+.ink-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+}
+
+.plot:focus:not(:focus-visible) {
+  outline: none;
+}
+.plot:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--foreground) 60%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.tnum {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  word-spacing: -0.25em;
+}
+
+/* The koi pond canvas mask (scoped to canvas so :root.pond never matches). */
+canvas.pond,
+.scene-still-pond {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 120px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 120px), transparent);
+}
+
+/* The ghost realm canvas mask. */
+canvas.realm,
+.scene-still-realm {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 160px, #000 calc(100% - 90px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 160px, #000 calc(100% - 90px), transparent);
+}
+canvas.realm[hidden] { display: none; }
+
+/* The Winter Trio ink-wash painting canvas mask. */
+canvas.bamboo,
+.scene-still-bamboo {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent);
+}
+
+/* Over the light realm's grey sky, secondary text takes one step darker to stay legible. */
+:root:not(.dark) .isolate:has(> canvas.realm) {
+  --muted-foreground: #242a28;
+}
+.palette-fade .isolate:has(> canvas.realm) {
+  transition: --muted-foreground 560ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+.isolate:has(> canvas.realm:not([hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to right, rgb(184 191 189 / 62%), rgb(184 191 189 / 30%) 40%, transparent 60%, rgb(184 191 189 / 40%));
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 90px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 90px), transparent);
+  transition: opacity 560ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+.dark .isolate:has(> canvas.realm:not([hidden]))::after {
+  opacity: 0;
+}
+
+@media (forced-colors: active) {
+  canvas.pond,
+  .scene-still-pond,
+  canvas.realm,
+  .scene-still-realm,
+  canvas.bamboo,
+  .scene-still-bamboo,
+  :root.ink body::before { display: none; }
+}
+
+/* Text over active scenes carries a soft halo of the page colour for contrast. */
+.scene-band [data-sky-dim] {
+  text-shadow: 0 0 2px var(--background), 0 0 6px var(--background), 0 0 12px var(--background);
+}
+.scene-band [data-ink-dim] {
+  text-shadow: 0 0 3px var(--background), 0 0 8px var(--background), 0 0 14px var(--background);
+}
+
+/* Registered color tokens for smooth light/dark palette transitions. */
+@property --background { syntax: "<color>"; inherits: true; initial-value: #b8bfbd; }
+@property --foreground { syntax: "<color>"; inherits: true; initial-value: #151918; }
+@property --card { syntax: "<color>"; inherits: true; initial-value: #d2d7d5; }
+@property --card-foreground { syntax: "<color>"; inherits: true; initial-value: #151918; }
+@property --popover { syntax: "<color>"; inherits: true; initial-value: #dce0de; }
+@property --primary { syntax: "<color>"; inherits: true; initial-value: #151918; }
+@property --primary-foreground { syntax: "<color>"; inherits: true; initial-value: #d2d7d5; }
+@property --secondary { syntax: "<color>"; inherits: true; initial-value: #c2c8c6; }
+@property --secondary-foreground { syntax: "<color>"; inherits: true; initial-value: #151918; }
+@property --muted { syntax: "<color>"; inherits: true; initial-value: #c2c8c6; }
+@property --muted-foreground { syntax: "<color>"; inherits: true; initial-value: #323937; }
+@property --accent { syntax: "<color>"; inherits: true; initial-value: #c2c8c6; }
+@property --accent-foreground { syntax: "<color>"; inherits: true; initial-value: #151918; }
+@property --border { syntax: "<color>"; inherits: true; initial-value: rgb(16 20 19 / 16%); }
+@property --ring { syntax: "<color>"; inherits: true; initial-value: #6c7570; }
+@property --hot { syntax: "<color>"; inherits: true; initial-value: #852626; }
+@property --destructive { syntax: "<color>"; inherits: true; initial-value: #852626; }
+@property --warn { syntax: "<color>"; inherits: true; initial-value: #5e450c; }
+@property --online { syntax: "<color>"; inherits: true; initial-value: #2f6a4c; }
+@property --offline { syntax: "<color>"; inherits: true; initial-value: #5f6763; }
+@property --ink { syntax: "<color>"; inherits: true; initial-value: #1d2321; }
+@property --rx { syntax: "<color>"; inherits: true; initial-value: #2f5a92; }
+@property --tx { syntax: "<color>"; inherits: true; initial-value: #7a4a7a; }
+@property --chart-1 { syntax: "<color>"; inherits: true; initial-value: #2f5a92; }
+@property --chart-2 { syntax: "<color>"; inherits: true; initial-value: #7a4a7a; }
+@property --chart-3 { syntax: "<color>"; inherits: true; initial-value: #7a5d18; }
+@property --chart-4 { syntax: "<color>"; inherits: true; initial-value: #2f6a4c; }
+@property --chart-5 { syntax: "<color>"; inherits: true; initial-value: #55558f; }
+@property --globe { syntax: "<color>"; inherits: true; initial-value: #cdd3d1; }
+@property --globe-land { syntax: "<color>"; inherits: true; initial-value: #1d2321; }
+@property --marker { syntax: "<color>"; inherits: true; initial-value: #2f5a92; }
+@property --corner-ink { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --corner-ink-hover { syntax: "<color>"; inherits: true; initial-value: transparent; }
+
+:root.palette-fade {
+  transition-property: --background, --foreground, --card, --card-foreground, --popover, --primary, --primary-foreground, --secondary, --secondary-foreground, --muted, --muted-foreground, --accent, --accent-foreground, --border, --ring, --hot, --destructive, --warn, --online, --offline, --ink, --rx, --tx, --chart-1, --chart-2, --chart-3, --chart-4, --chart-5, --globe, --globe-land, --marker, --corner-ink, --corner-ink-hover;
+  transition-duration: 560ms;
+  transition-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+}
+:root.palette-fade *:not(.scene-band) {
+  transition: none !important;
+}
+
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes main-rise {
+  from {
+    transform: translateY(6px);
+  }
+}
+.route-main-enter {
+  animation: main-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+:root.route-swap::view-transition-old(root),
+:root.route-swap::view-transition-new(root),
+:root.palette-swap::view-transition-old(root),
+:root.palette-swap::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+:root.route-swap::view-transition-old(root) {
+  animation: none;
+}
+:root.route-swap::view-transition-new(root) {
+  animation: vt-fade-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root.palette-swap::view-transition-old(root) {
+  animation: none;
+}
+:root.palette-swap::view-transition-new(root) {
+  animation: vt-fade-in 560ms cubic-bezier(0.37, 0, 0.63, 1) both;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+
+[role="menu"] {
+  transform-origin: top right;
+  animation: menu-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [role="menu"],
+  .route-main-enter {
+    animation: none;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.01ms;
+  }
+}

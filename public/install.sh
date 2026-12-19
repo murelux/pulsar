@@ -1,0 +1,288 @@
+#!/bin/sh
+set -eu
+
+# Pulsar collector & 3-carrier TCP/UDP probe installer.
+# Supports two modes:
+#   - Push mode (default when --token is provided): pushes metrics outbound
+#     every second over HTTPS to POST <origin>/api/report. No Tunnel/VPC needed.
+#   - Pull mode (when no --token is provided): listens on 127.0.0.1:9100 for
+#     private Cloudflare Tunnel / Workers VPC Service pulls.
+#
+# Auto-detects Docker first (FROM scratch container with 32 MB memory limit),
+# falling back to a hardened systemd service. Zero Python required.
+#
+# Usage (push mode):
+#   curl -fsSL https://example.com/install.sh | sudo sh -s -- --token <NODE_TOKEN>
+#   curl -fsSL https://example.com/install.sh | sudo sh -s -- --token <NODE_TOKEN> --interval 1
+# Usage (pull mode):
+#   curl -fsSL https://example.com/install.sh | sudo sh -s -- --listen 127.0.0.1:9100
+# Uninstall:
+#   curl -fsSL https://example.com/install.sh | sudo sh -s -- --uninstall
+
+DEFAULT_ORIGIN="__PULSAR_ORIGIN__"
+BASE_URL="${PULSAR_URL:-$DEFAULT_ORIGIN}"
+if [ "$BASE_URL" = "__PULSAR_ORIGIN__" ]; then
+  echo "Missing --url or PULSAR_URL (this script is normally served dynamically by Pulsar Worker)." >&2
+  exit 1
+fi
+LISTEN="127.0.0.1:9100"
+MODE="auto"
+TOKEN=""
+INTERVAL="1"
+PUSH_URL=""
+UNINSTALL=0
+CONFIG_DIR="/etc/pulsar-agent"
+CONFIG_FILE="${CONFIG_DIR}/probes.json"
+ENV_FILE="${CONFIG_DIR}/agent.env"
+BIN_DIR="/usr/local/bin"
+BIN_PATH="${BIN_DIR}/pulsar-agent"
+CONTAINER_NAME="pulsar-agent"
+IMAGE_NAME="pulsar-agent:local"
+SERVICE_NAME="pulsar-agent.service"
+SERVICE_PATH="/etc/systemd/system/${SERVICE_NAME}"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --mode)
+      MODE="${2:-auto}"
+      shift 2
+      ;;
+    --listen)
+      LISTEN="${2:-127.0.0.1:9100}"
+      shift 2
+      ;;
+    --url)
+      BASE_URL="${2:-$BASE_URL}"
+      shift 2
+      ;;
+    --push-url)
+      PUSH_URL="${2:-}"
+      shift 2
+      ;;
+    --token)
+      TOKEN="${2:-}"
+      shift 2
+      ;;
+    --interval)
+      INTERVAL="${2:-1}"
+      shift 2
+      ;;
+    --uninstall)
+      UNINSTALL=1
+      shift
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+BASE_URL="${BASE_URL%/}"
+if [ -n "$TOKEN" ] && [ -z "$PUSH_URL" ]; then
+  PUSH_URL="${BASE_URL}/api/report"
+fi
+
+need_root() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "Please run as root (e.g. via sudo)." >&2
+    exit 1
+  fi
+}
+
+cleanup_docker() {
+  if command -v docker >/dev/null 2>&1; then
+    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  fi
+}
+
+cleanup_systemd() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+  rm -f "$SERVICE_PATH"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+}
+
+if [ "$UNINSTALL" -eq 1 ]; then
+  need_root
+  cleanup_docker
+  cleanup_systemd
+  rm -f "$BIN_PATH"
+  rm -rf "$CONFIG_DIR"
+  echo "pulsar-agent uninstalled."
+  exit 0
+fi
+
+need_root
+
+detect_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64) echo "amd64" ;;
+    aarch64|arm64) echo "arm64" ;;
+    *)
+      echo "Unsupported architecture: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+verify_sha256() {
+  file="$1"
+  expected="$2"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$file" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$file" | awk '{print $1}')"
+  else
+    echo "Missing sha256sum/shasum to verify binary integrity." >&2
+    exit 1
+  fi
+  if [ "$actual" != "$expected" ]; then
+    echo "Checksum mismatch! Expected ${expected}, got ${actual}." >&2
+    exit 1
+  fi
+}
+
+ARCH="$(detect_arch)"
+ASSET="pulsar-agent-linux-${ARCH}"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+echo "Downloading ${ASSET} from ${BASE_URL}..."
+curl -fsSL "${BASE_URL}/agent/${ASSET}" -o "${TMP_DIR}/pulsar-agent"
+curl -fsSL "${BASE_URL}/agent/${ASSET}.sha256" -o "${TMP_DIR}/pulsar-agent.sha256"
+EXPECTED="$(awk '{print $1}' "${TMP_DIR}/pulsar-agent.sha256")"
+if [ -z "$EXPECTED" ]; then
+  echo "Empty checksum file." >&2
+  exit 1
+fi
+verify_sha256 "${TMP_DIR}/pulsar-agent" "$EXPECTED"
+chmod 0755 "${TMP_DIR}/pulsar-agent"
+
+mkdir -p "$CONFIG_DIR"
+chmod 0755 "$CONFIG_DIR"
+if [ ! -f "$CONFIG_FILE" ]; then
+  curl -fsSL "${BASE_URL}/agent/probes.default.json" -o "$CONFIG_FILE"
+  chmod 0644 "$CONFIG_FILE"
+fi
+
+# Write secrets to a 0600 env file so tokens never appear in process args.
+umask 077
+if [ -n "$TOKEN" ]; then
+  cat > "$ENV_FILE" <<EOF
+PULSAR_PUSH_URL=${PUSH_URL}
+PULSAR_TOKEN=${TOKEN}
+PULSAR_INTERVAL=${INTERVAL}
+PULSAR_PROBES=${CONFIG_FILE}
+EOF
+else
+  cat > "$ENV_FILE" <<EOF
+PULSAR_LISTEN=${LISTEN}
+PULSAR_PROBES=${CONFIG_FILE}
+EOF
+fi
+chmod 0600 "$ENV_FILE"
+
+USE_DOCKER=0
+if [ "$MODE" = "docker" ]; then
+  if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    echo "Docker requested but not available/running." >&2
+    exit 1
+  fi
+  USE_DOCKER=1
+elif [ "$MODE" = "auto" ]; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    USE_DOCKER=1
+  fi
+fi
+
+if [ "$USE_DOCKER" -eq 1 ]; then
+  echo "Installing pulsar-agent in Docker mode (FROM scratch, memory limit 32MB)..."
+  cleanup_systemd
+  rm -f "$BIN_PATH"
+  cat > "${TMP_DIR}/Dockerfile" <<'EOF'
+FROM scratch
+COPY pulsar-agent /pulsar-agent
+USER 65534:65534
+ENTRYPOINT ["/pulsar-agent"]
+EOF
+  docker build -q -t "$IMAGE_NAME" "$TMP_DIR" >/dev/null
+  docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+
+  CERT_ARGS=""
+  if [ -d /etc/ssl/certs ]; then
+    CERT_ARGS="-v /etc/ssl/certs:/etc/ssl/certs:ro"
+  elif [ -d /etc/pki/tls/certs ]; then
+    CERT_ARGS="-v /etc/pki/tls/certs:/etc/ssl/certs:ro"
+  fi
+
+  # shellcheck disable=SC2086
+  docker run -d \
+    --name "$CONTAINER_NAME" \
+    --restart unless-stopped \
+    --network host \
+    --read-only \
+    --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --memory 32m \
+    --pids-limit 32 \
+    -v /proc:/host/proc:ro \
+    -v /:/host/root:ro \
+    -v "${CONFIG_FILE}:/etc/pulsar-agent/probes.json:ro" \
+    $CERT_ARGS \
+    --env-file "$ENV_FILE" \
+    -e "PULSAR_PROC=/host/proc" \
+    -e "PULSAR_ROOT=/host/root" \
+    "$IMAGE_NAME" >/dev/null
+  if [ -n "$TOKEN" ]; then
+    echo "pulsar-agent running in Docker push mode -> ${PUSH_URL} (every ${INTERVAL}s)."
+  else
+    echo "pulsar-agent running in Docker pull mode on ${LISTEN}."
+  fi
+else
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "Neither Docker nor systemd is available on this host." >&2
+    exit 1
+  fi
+  echo "Installing pulsar-agent in systemd mode (MemoryMax=32M)..."
+  cleanup_docker
+  install -m 0755 "${TMP_DIR}/pulsar-agent" "$BIN_PATH"
+  cat > "$SERVICE_PATH" <<EOF
+[Unit]
+Description=Pulsar metrics and 3-carrier latency collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=${ENV_FILE}
+ExecStart=${BIN_PATH} --proc /proc --root / --probes ${CONFIG_FILE}
+Restart=always
+RestartSec=5
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=32M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now "$SERVICE_NAME"
+  if [ -n "$TOKEN" ]; then
+    echo "pulsar-agent running as systemd service in push mode -> ${PUSH_URL} (every ${INTERVAL}s)."
+  else
+    echo "pulsar-agent running as systemd service in pull mode on ${LISTEN}."
+  fi
+fi
+
+echo "Probe config: ${CONFIG_FILE}"
+if [ -z "$TOKEN" ]; then
+  echo "Health check: curl -fsS http://${LISTEN}/healthz"
+fi

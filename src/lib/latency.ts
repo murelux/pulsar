@@ -1,0 +1,73 @@
+/**
+ * How one block of a latency strip is drawn (CardPing.tsx), in two parts.
+ *
+ * The colour says how fast the line is outright: green under 100 ms, amber to
+ * 250, red past it or for a timeout. A person reads those at a glance, and a
+ * route that is slow all day should look slow.
+ *
+ * The depth says how this block compares with the line's own usual latency:
+ * faint where it is the line's normal, deeper where it runs slower than that.
+ * Colour alone left a line that sits at 105 ms amber end to end, with its slow
+ * hours no different from the rest -- and "which hours were slowest" is what
+ * the strip is for (issue #2). Slower counts only by a margin a person would
+ * feel as well as by share: on a 1 ms line, 2 ms is twice the usual and still
+ * nothing.
+ *
+ * A block far enough above the usual also moves up a colour, as a spike on a
+ * fast line is worth seeing even while it stays under 100 ms.
+ */
+export const MID_MS = 100
+export const SLOW_MS = 250
+
+export type Tone = "none" | "ok" | "warn" | "hot" | "timeout"
+/** 0 the line's normal, 1 somewhat slower than it, 2 clearly slower. */
+export type Depth = 0 | 1 | 2
+
+export function blockTier(v: number | null | undefined, typical: number | null): { tone: Tone; depth: Depth } {
+  if (v === undefined) return { tone: "none", depth: 0 }
+  if (v === null) return { tone: "timeout", depth: 2 }
+  const over = typical ? v - typical : 0
+  const share = typical ? v / typical : 1
+  const depth: Depth = share >= 1.25 && over >= 12 ? 2 : share >= 1.1 && over >= 5 ? 1 : 0
+  if (v >= SLOW_MS) return { tone: "hot", depth }
+  if (v >= MID_MS) return share >= 1.5 && over >= 50 ? { tone: "hot", depth: 2 } : { tone: "warn", depth }
+  return share >= 1.8 && over >= 30 ? { tone: "warn", depth: 2 } : { tone: "ok", depth }
+}
+
+// The three carriers, under the names a hub's probes usually carry.
+const CARRIERS = [/电信|telecom|\bct\b|chinanet/i, /联通|unicom|\bcu\b/i, /移动|mobile|\bcm\b|cmcc/i]
+
+/**
+ * The probes to show: the operator's list by name, else the three carriers,
+ * else the first three. A name picks the probe called exactly that, else the
+ * first whose name contains it -- "电信" is 电信 itself beside 上海电信 -- and
+ * a probe two names lead to is shown once.
+ */
+export function pickProbes(probes: Record<string, string>, wanted: string): [number, string][] {
+  const all = Object.entries(probes).map(([id, name]) => [Number(id), name] as [number, string]).sort((a, b) => a[0] - b[0])
+  const names = wanted.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean)
+  if (names.length) {
+    const picked = new Map<number, string>()
+    for (const n of names) {
+      const hit = all.find(([, name]) => name === n) ?? all.find(([, name]) => name.includes(n))
+      if (hit && !picked.has(hit[0])) picked.set(hit[0], hit[1])
+    }
+    return [...picked]
+  }
+  const carriers: [number, string][] = []
+  for (const re of CARRIERS) {
+    const hit = all.find(([id, name]) => re.test(name) && !carriers.some(([taken]) => taken === id))
+    if (hit) carriers.push(hit)
+  }
+  return (carriers.length ? carriers : all).slice(0, 3)
+}
+
+/**
+ * The newest sample `last`, if it is recent enough to count as the current
+ * reading: within two of the strip's blocks (`slot` seconds each) of `end`
+ * (unix seconds), and five minutes in any case, so that a node that has gone
+ * quiet reads as having no latency rather than its last answer.
+ */
+export function recent<T extends { ts: number }>(last: T | undefined, end: number, slot: number): T | undefined {
+  return last && end - last.ts <= Math.max(300, 2 * slot) ? last : undefined
+}

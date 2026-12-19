@@ -1,0 +1,44 @@
+{
+  "name": "monitor-theme-inkpond",
+  "private": true,
+  "version": "1.2.34",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --bun vite",
+    "demo": "bun --bun vite --mode demo --port 5173 --strictPort",
+    "build": "bunx tsc -b && bun --bun vite build",
+    "lint": "bunx oxlint",
+    "test": "bun src/lib/format.test.ts && bun src/lib/api.test.ts && bun src/lib/cost.test.ts && bun src/lib/globe.test.ts && bun src/lib/filter.test.ts && bun src/lib/latency.test.ts && bun src/lib/rates.test.ts && bun worker/collector.test.ts && bun worker/hub.test.ts && bun worker/access.test.ts && bun worker/index.test.ts",
+    "test:agent": "cd agent && go test -v ./...",
+    "preview": "bun --bun vite preview",
+    "land": "bun scripts/landmask.mjs",
+    "pack": "bun run build && bun scripts/pack.mjs",
+    "cf:types": "bunx wrangler types --include-runtime=false",
+    "cf:dev": "bun run build && bunx wrangler dev",
+    "cf:deploy": "bun run build && bunx wrangler deploy",
+    "cf:dry-run": "bun run build && bunx wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "clsx": "^2.1.1",
+    "country-flag-icons": "^1.6.20",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "simple-icons": "^16.38.1",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^6.1.0",
+    "oxlint": "^1.95.0",
+    "topojson-client": "^3.1.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "world-atlas": "^2.0.2",
+    "wrangler": "^4.176.0"
+  }
+}

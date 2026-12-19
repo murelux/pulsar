@@ -1,0 +1,56 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pulsar",
+  "compatibility_date": "2026-12-18",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "./worker/index.ts",
+  "upload_source_maps": true,
+  "keep_vars": true,
+  // Optional: bind a custom domain directly here or manage it in the Cloudflare Dashboard.
+  // "routes": [
+  //   { "pattern": "status.example.com", "custom_domain": true }
+  // ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/admin", "/admin/*", "/install.sh"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PULSAR_HUB",
+        "class_name": "PulsarHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PulsarHub"]
+    }
+  ],
+  // Optional: Cloudflare Tunnel / Workers VPC Service bindings for pull mode.
+  // Push mode (default) does NOT require any vpc_services bindings.
+  // "vpc_services": [
+  //   {
+  //     "binding": "NODE_1",
+  //     "service_id": "00000000-0000-0000-0000-000000000000",
+  //     "remote": true
+  //   }
+  // ],
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  }
+}

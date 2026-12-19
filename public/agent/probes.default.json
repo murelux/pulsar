@@ -1,0 +1,12 @@
+{
+  "interval_seconds": 30,
+  "timeout_ms": 2500,
+  "probes": [
+    { "id": 1, "name": "电信 TCP", "type": "tcp", "target": "bj-ct-v4.ip.zstaticcdn.com:80" },
+    { "id": 2, "name": "联通 TCP", "type": "tcp", "target": "bj-cu-v4.ip.zstaticcdn.com:80" },
+    { "id": 3, "name": "移动 TCP", "type": "tcp", "target": "bj-cm-v4.ip.zstaticcdn.com:80" },
+    { "id": 4, "name": "电信 UDP", "type": "udp-dns", "target": "114.114.114.114:53" },
+    { "id": 5, "name": "联通 UDP", "type": "udp-dns", "target": "123.123.123.123:53" },
+    { "id": 6, "name": "移动 UDP", "type": "udp-dns", "target": "211.136.192.6:53" }
+  ]
+}

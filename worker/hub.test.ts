@@ -1,0 +1,166 @@
+/// <reference types="node" />
+import assert from "node:assert/strict"
+import {
+  bucketMetrics,
+  bucketPings,
+  computeDaysUntil,
+  computeMonthUsed,
+  constantTimeEqual,
+  discoverVpcBindings,
+  sanitizeNodePatch,
+  sanitizeSettingsPatch,
+  serializeNode,
+  sha256Hex,
+  type NodeRecord,
+} from "./model.ts"
+
+const sampleNode: NodeRecord = {
+  id: 1,
+  slug: "node-1",
+  name: "Paris-1",
+  sort: 1,
+  public: true,
+  country: "FR",
+  group: "EU",
+  public_remark: "Public note",
+  remark: "Private SSH info",
+  price: 5,
+  currency: "USD",
+  billing_cycle: "monthly",
+  expires_at: "2026-12-30",
+  traffic_base: 1024,
+  traffic_limit: 1000,
+  traffic_mode: "max",
+  traffic_reset_day: 1,
+  token_hash: "deadbeef",
+  vpc_binding: "NODE_1",
+  os: "Debian 12",
+  kernel: "6.1.0",
+  arch: "amd64",
+  virt: "none",
+  cpu_name: "Xeon",
+  cpu_cores: 2,
+  mem_total: 2048,
+  swap_total: 0,
+  disk_total: 20480,
+  agent_version: "1.0.0",
+  hostname: "secret-host.internal",
+  last_seen: 1_760_000_000,
+  counters: null,
+  metrics: {
+    uptime: 100,
+    cpu: 10,
+    load: [0.1, 0.2, 0.3],
+    mem_total: 2048,
+    mem_used: 512,
+    swap_total: 0,
+    swap_used: 0,
+    disk_total: 20480,
+    disk_used: 4096,
+    net_rx: 50,
+    net_tx: 25,
+    total_rx: 500,
+    total_tx: 200,
+    month_rx: 300,
+    month_tx: 120,
+    day_rx: 30,
+    day_tx: 12,
+    tcp: 5,
+    udp: 2,
+    procs: 40,
+  },
+}
+
+// Public projection hides hostname, remark, token_hash, and vpc_binding
+const pub = serializeNode(sampleNode, false, 1_760_000_050)
+assert.equal(pub.online, true)
+assert.equal(pub.month_used, 300) // max(300, 120)
+assert.equal("hostname" in pub, false)
+assert.equal("remark" in pub, false)
+assert.equal("token_hash" in pub, false)
+assert.equal("vpc_binding" in pub, false)
+
+// Admin projection exposes metadata without leaking token_hash
+const adm = serializeNode(sampleNode, true, 1_760_000_050) as Record<string, unknown>
+assert.equal(adm.hostname, "secret-host.internal")
+assert.equal(adm.remark, "Private SSH info")
+assert.equal(adm.has_token, true)
+assert.equal("token_hash" in adm, false)
+
+// Settings sanitizer & token hashing helpers
+const sPatch = sanitizeSettingsPatch({
+  site_name: "  Demo  ",
+  history_days: 99,
+  theme_config: { scene: "bamboo", pond_fish: "many", bad_key: 1 },
+})
+assert.deepEqual(sPatch, {
+  site_name: "Demo",
+  history_days: 30,
+  theme_config: { scene: "bamboo", pond_fish: "many" },
+})
+const h1 = await sha256Hex("token-abc")
+const h2 = await sha256Hex("token-abc")
+const h3 = await sha256Hex("token-xyz")
+assert.equal(constantTimeEqual(h1, h2), true)
+assert.equal(constantTimeEqual(h1, h3), false)
+
+// Dynamic VPC binding discovery
+const discovered = discoverVpcBindings({
+  ASSETS: { fetch: async () => new Response() },
+  NODE_2: { fetch: async () => new Response() },
+  NODE_1: { fetch: async () => new Response() },
+  NODE_NOT_BINDING: "plain-string",
+  OTHER: { fetch: async () => new Response() },
+})
+assert.deepEqual(discovered, ["NODE_1", "NODE_2"])
+
+// Offline threshold check (>180s)
+const off = serializeNode(sampleNode, false, 1_760_000_200)
+assert.equal(off.online, false)
+assert.equal(off.last_seen_ago, 200)
+
+assert.equal(computeMonthUsed("up", 10, 20), 20)
+assert.equal(computeMonthUsed("down", 10, 20), 10)
+assert.equal(computeMonthUsed("sum", 10, 20), 30)
+assert.equal(computeDaysUntil("2026-12-20", Date.parse("2026-12-19T12:00:00Z")), 1)
+assert.equal(computeDaysUntil("bad-date"), null)
+
+const patch = sanitizeNodePatch({
+  name: "  Tokyo  ",
+  country: "jp",
+  price: -5, // invalid, ignored
+  currency: "jpy",
+  public: false,
+  traffic_mode: "invalid",
+})
+assert.deepEqual(patch, { name: "Tokyo", country: "JP", currency: "JPY", public: false })
+
+const metrics = bucketMetrics(
+  [
+    { ts: 60, cpu: 10, cpu_max: 20, mem_used: 100, swap_used: 0, disk_used: 500, net_rx: 10, net_rx_max: 20, net_tx: 5, net_tx_max: 10, tcp: 2, udp: 1, procs: 10, minutes: 1 },
+    { ts: 90, cpu: 30, cpu_max: 40, mem_used: 200, swap_used: 0, disk_used: 600, net_rx: 30, net_rx_max: 50, net_tx: 15, net_tx_max: 20, tcp: 4, udp: 3, procs: 20, minutes: 1 },
+  ],
+  60,
+)
+assert.equal(metrics.length, 1)
+assert.equal(metrics[0].cpu, 20)
+assert.equal(metrics[0].cpu_max, 40)
+assert.equal(metrics[0].net_rx_max, 50)
+assert.equal(metrics[0].minutes, 2)
+
+const pings = bucketPings(
+  [
+    { task_id: 1, name: "电信 TCP", ts: 60, latency: 40, ok: true },
+    { task_id: 1, name: "电信 TCP", ts: 90, latency: 60, ok: true },
+    { task_id: 1, name: "电信 TCP", ts: 100, latency: null, ok: false },
+    { task_id: 4, name: "电信 UDP", ts: 60, latency: 20, ok: true },
+  ],
+  60,
+)
+assert.equal(pings.probes["1"], "电信 TCP")
+assert.equal(pings.probes["4"], "电信 UDP")
+assert.equal(pings.loss["1"], 33.33)
+assert.equal(pings.ping.find((p) => p.task_id === 1)?.latency, 50)
+assert.deepEqual(pings.ping.find((p) => p.task_id === 1)?.band, [40, 60])
+
+console.log("hub model 校验通过")
