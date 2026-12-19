@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
-import { BackIcon } from "@/components/icons"
+import { BackIcon, CheckIcon } from "@/components/icons"
 import { Card } from "@/components/ui/card"
 import {
   adminCreateNode,
@@ -159,10 +159,21 @@ export function AdminPage() {
   const [editingId, setEditingId] = useState<number | "new" | null>(null)
   const [draft, setDraft] = useState<NodeDraft | null>(null)
   const [revealedToken, setRevealedToken] = useState<{ nodeId: number; nodeName: string; token: string } | null>(null)
+  const [copied, setCopied] = useState<{ key: "cmd" | "token"; ok: boolean } | null>(null)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const busy = busyAction !== null
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current)
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+    }
+  }, [])
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -202,16 +213,42 @@ export function AdminPage() {
 
   const flash = (msg: string) => {
     setNotice(msg)
-    setTimeout(() => setNotice((cur) => (cur === msg ? "" : cur)), 3500)
+    if (noticeTimer.current) clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => {
+      setNotice((cur) => (cur === msg ? "" : cur))
+    }, 3500)
   }
 
-  const copyText = async (text: string) => {
+  const copyText = async (text: string, key: "cmd" | "token") => {
+    let ok = false
     try {
-      await navigator.clipboard.writeText(text)
-      flash("已复制到剪贴板")
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+        ok = true
+      }
     } catch {
-      flash("复制失败，请手动选择复制")
+      ok = false
     }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea")
+        ta.value = text
+        ta.setAttribute("readonly", "")
+        ta.style.position = "fixed"
+        ta.style.opacity = "0"
+        ta.style.pointerEvents = "none"
+        document.body.appendChild(ta)
+        ta.select()
+        ok = document.execCommand("copy")
+        ta.remove()
+      } catch {
+        ok = false
+      }
+    }
+    setCopied({ key, ok })
+    if (copyTimer.current) clearTimeout(copyTimer.current)
+    copyTimer.current = setTimeout(() => setCopied(null), 2000)
+    flash(ok ? "已复制到剪贴板" : "复制失败，请手动选择复制")
   }
 
   const startNew = () => {
@@ -236,13 +273,14 @@ export function AdminPage() {
 
   const saveNode = async () => {
     if (!draft) return
-    setBusy(true)
+    setBusyAction(editingId === "new" ? "saving:new" : `saving:${editingId}`)
     setError("")
     try {
       const payload = draftToPayload(draft)
       if (editingId === "new") {
         const res = await adminCreateNode(payload)
         setNodes((cur) => [...cur, res.node].sort((a, b) => a.sort - b.sort || a.id - b.id))
+        setCopied(null)
         setRevealedToken({ nodeId: res.node.id, nodeName: res.node.name, token: res.token })
         flash(`已添加节点「${res.node.name}」`)
       } else if (typeof editingId === "number") {
@@ -255,12 +293,12 @@ export function AdminPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const syncProvider = async (n: AdminNode) => {
-    setBusy(true)
+    setBusyAction(`sync:${n.id}`)
     setError("")
     try {
       const updated = await adminSyncNodeProvider(n.id)
@@ -273,13 +311,13 @@ export function AdminPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const removeNode = async (n: AdminNode) => {
     if (!confirm(`确定删除节点「${n.name}」及其全部历史数据吗？`)) return
-    setBusy(true)
+    setBusyAction(`delete:${n.id}`)
     setError("")
     try {
       await adminDeleteNode(n.id)
@@ -289,35 +327,37 @@ export function AdminPage() {
         setDraft(null)
       }
       if (revealedToken?.nodeId === n.id) {
+        setCopied(null)
         setRevealedToken(null)
       }
       flash(`已删除「${n.name}」`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const rotateToken = async (n: AdminNode) => {
     if (n.has_token && !confirm(`重新生成「${n.name}」的推送令牌后，旧令牌将立即失效，确定继续吗？`)) return
-    setBusy(true)
+    setBusyAction(`token:${n.id}`)
     setError("")
     try {
       const res = await adminRegenToken(n.id)
       setNodes((cur) => cur.map((x) => (x.id === res.node.id ? res.node : x)))
+      setCopied(null)
       setRevealedToken({ nodeId: res.node.id, nodeName: res.node.name, token: res.token })
       flash(`已${n.has_token ? "重置" : "生成"}「${res.node.name}」推送令牌`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const saveSettings = async () => {
     if (!settings) return
-    setBusy(true)
+    setBusyAction("saveSettings")
     setError("")
     try {
       const saved = await adminUpdateSettings({
@@ -335,13 +375,13 @@ export function AdminPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const resetAll = async () => {
     if (!confirm("将站点设置恢复为默认配置吗？节点实时数据与历史记录会完整保留。")) return
-    setBusy(true)
+    setBusyAction("resetAll")
     setError("")
     try {
       const saved = await adminResetDefaults()
@@ -351,7 +391,7 @@ export function AdminPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -372,7 +412,14 @@ export function AdminPage() {
           <h3 className="min-w-0 flex-1 text-sm font-semibold break-words">
             「{revealedToken.nodeName}」推送安装命令（仅显示一次）
           </h3>
-          <button type="button" className={BTN} onClick={() => setRevealedToken(null)}>
+          <button
+            type="button"
+            className={BTN}
+            onClick={() => {
+              setCopied(null)
+              setRevealedToken(null)
+            }}
+          >
             关闭
           </button>
         </div>
@@ -382,12 +429,45 @@ export function AdminPage() {
         <pre className="w-full max-w-full min-w-0 overflow-x-auto rounded-lg border bg-background/80 p-3 font-mono text-xs break-all whitespace-pre-wrap sm:break-normal sm:whitespace-pre">
           {installCmd}
         </pre>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={BTN_PRIMARY} onClick={() => void copyText(installCmd)}>
-            复制安装命令
+        <div className="flex flex-wrap items-center gap-2" aria-live="polite">
+          <button
+            type="button"
+            className={cn(BTN_PRIMARY, copied?.key === "cmd" && !copied.ok && "border border-hot/40 bg-hot/10 text-hot")}
+            onClick={() => void copyText(installCmd, "cmd")}
+          >
+            {copied?.key === "cmd" ? (
+              copied.ok ? (
+                <>
+                  <CheckIcon className="size-3.5" />
+                  已复制命令
+                </>
+              ) : (
+                "复制失败"
+              )
+            ) : (
+              "复制安装命令"
+            )}
           </button>
-          <button type="button" className={BTN} onClick={() => void copyText(revealedToken.token)}>
-            仅复制令牌
+          <button
+            type="button"
+            className={cn(
+              BTN,
+              copied?.key === "token" && (copied.ok ? "border-online/50 text-online" : "border-hot/50 text-hot"),
+            )}
+            onClick={() => void copyText(revealedToken.token, "token")}
+          >
+            {copied?.key === "token" ? (
+              copied.ok ? (
+                <>
+                  <CheckIcon className="size-3.5" />
+                  已复制令牌
+                </>
+              ) : (
+                "复制失败"
+              )
+            ) : (
+              "仅复制令牌"
+            )}
           </button>
         </div>
       </div>
@@ -603,19 +683,25 @@ export function AdminPage() {
                 disabled={busy || providerDirty}
                 title={providerDirty ? "凭据已修改，请先保存节点后再同步" : undefined}
               >
-                {providerDirty ? "请先保存" : "立即同步"}
+                {busyAction === `sync:${node.id}` ? "同步中…" : providerDirty ? "请先保存" : "立即同步"}
               </button>
             )}
             {node && (
               <button type="button" className={BTN} onClick={() => void rotateToken(node)} disabled={busy}>
-                {node.has_token ? "重置令牌" : "生成令牌"}
+                {busyAction === `token:${node.id}`
+                  ? node.has_token
+                    ? "重置中…"
+                    : "生成中…"
+                  : node.has_token
+                    ? "重置令牌"
+                    : "生成令牌"}
               </button>
             )}
             <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
               取消
             </button>
             <button type="button" className={BTN_PRIMARY} onClick={() => void saveNode()} disabled={busy}>
-              保存节点
+              {busyAction === (node ? `saving:${node.id}` : "saving:new") ? "保存中…" : "保存节点"}
             </button>
           </div>
         </div>
@@ -669,7 +755,7 @@ export function AdminPage() {
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold">新增节点</h3>
-                  <button type="button" className={BTN} onClick={cancelEdit}>
+                  <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
                     取消
                   </button>
                 </div>
@@ -710,11 +796,11 @@ export function AdminPage() {
                           </p>
                         </div>
                         <div className="flex shrink-0 flex-wrap gap-2">
-                          <button type="button" className={BTN} onClick={() => startEdit(n)} disabled={busy}>
+                          <button type="button" className={BTN} aria-expanded={isEditing} onClick={() => startEdit(n)} disabled={busy}>
                             {isEditing ? "收起" : "编辑"}
                           </button>
                           <button type="button" className={cn(BTN, "text-hot hover:border-hot/40")} onClick={() => void removeNode(n)} disabled={busy}>
-                            删除
+                            {busyAction === `delete:${n.id}` ? "删除中…" : "删除"}
                           </button>
                         </div>
                       </div>
@@ -732,10 +818,10 @@ export function AdminPage() {
                 <h2 className="text-base font-semibold">站点与主题设置</h2>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={BTN} onClick={() => void resetAll()} disabled={busy}>
-                    恢复默认
+                    {busyAction === "resetAll" ? "恢复中…" : "恢复默认"}
                   </button>
                   <button type="button" className={BTN_PRIMARY} onClick={() => void saveSettings()} disabled={busy}>
-                    保存设置
+                    {busyAction === "saveSettings" ? "保存中…" : "保存设置"}
                   </button>
                 </div>
               </div>
