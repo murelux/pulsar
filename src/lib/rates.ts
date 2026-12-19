@@ -47,7 +47,8 @@ const BUILT_IN: Rates = {
   },
 }
 
-const KEY = "inkpond:rates"
+const KEY = "pulsar:rates"
+const LEGACY_KEY = "inkpond:rates"
 /** How often an open page looks whether a newer day's rates are out. */
 const CHECK = 3600_000
 /** At most this long between asking the sources, whatever the cache says. */
@@ -63,7 +64,7 @@ export const isIsoDate = (v: unknown): v is string => typeof v === "string" && I
 
 function cached(): (Rates & { at: number }) | null {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null")
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY) ?? "null")
     return saved && typeof saved.at === "number" && isIsoDate(saved.date) && saved.cny?.USD > 0 ? saved : null
   } catch {
     return null

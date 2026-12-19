@@ -1,5 +1,5 @@
-const ME_KEY = "inkpond:me"
-const NODES_KEY = "inkpond:nodes"
+const ME_KEY = "pulsar:me"
+const NODES_KEY = "pulsar:nodes"
 let meSnapshot: unknown = null
 let nodesSnapshot: { nodes: unknown[]; admin: boolean } | null = null
 

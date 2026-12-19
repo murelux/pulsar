@@ -14,7 +14,7 @@
 
 import { authenticateAccessRequest, extractAccessJwt, readAccessConfig, verifyAccessJwt } from "./access.ts"
 import { parseAgentSnapshot } from "./collector.ts"
-import { PulsarHub } from "./hub.ts"
+import { PulsarHub } from "./store.ts"
 import { isReadOnlyMethod } from "./model.ts"
 
 export { PulsarHub }
@@ -282,7 +282,7 @@ export default {
       return json(await hub.getMe(email))
     }
 
-    if (pathname === "/api/themes/inkpond/config") {
+    if (pathname === "/api/config" || pathname === "/api/themes/inkpond/config") {
       return json(await hub.getThemeConfig())
     }
 

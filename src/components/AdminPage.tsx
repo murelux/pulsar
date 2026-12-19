@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { BackIcon, CheckIcon } from "@/components/icons"
-import { LangMenu } from "@/components/ThemeMenu"
+import { LangMenu } from "@/components/HeaderMenus"
 import { Card } from "@/components/ui/card"
 import {
   adminCreateNode,
@@ -393,6 +393,7 @@ export function AdminPage() {
           lastSavedRef.current = settingsSnapshot(saved)
           setSaveState("saved")
           try {
+            localStorage.removeItem("pulsar:config")
             localStorage.removeItem("inkpond:config")
           } catch {
             // Ignore storage errors.
@@ -420,6 +421,7 @@ export function AdminPage() {
       setSaveState("idle")
       setSettings(saved)
       try {
+        localStorage.removeItem("pulsar:config")
         localStorage.removeItem("inkpond:config")
       } catch {
         // Ignore storage errors.

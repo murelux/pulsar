@@ -128,7 +128,7 @@ bun run cf:types     # Generate Worker types
 | --- | --- | --- | --- |
 | `/api/nodes` | `GET` / `HEAD` | Public read-only | Other methods return 405; strips `hostname`, `remark`, `token_hash`, `vpc_binding`, `provider*` |
 | `/api/nodes/{id}/metrics` | `GET` / `HEAD` | Public read-only | TCP latency only |
-| `/api/themes/inkpond/config` | `GET` / `HEAD` | Public read-only | Public theme config |
+| `/api/config` | `GET` / `HEAD` | Public read-only | Public theme config |
 | `/api/ws` | WebSocket | Public read-only | Live metrics |
 | `/api/report` | `POST` | Node Bearer token | SHA-256 + constant-time compare; 64 KB cap |
 | `/admin`, `/api/admin/*` | Admin | Cloudflare Access JWT | Verifies RS256, `iss`, `aud`, `exp`, `nbf`, email; KiwiVM API keys are not returned |

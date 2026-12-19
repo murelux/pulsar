@@ -18,7 +18,7 @@ import tailwindcss from "@tailwindcss/vite"
 function demoHub(): Plugin {
   const scripts = { "/@demo-hub.js": "/scripts/dev-hub.js", "/@demo-tools.js": "/scripts/dev-demo.js" }
   return {
-    name: "inkpond-demo-hub",
+    name: "pulsar-demo-hub",
     apply: "serve",
     configureServer(server) {
       for (const [path, file] of Object.entries(scripts)) {
@@ -45,7 +45,7 @@ function flags(): Plugin {
   const dir = import.meta.dirname + "/node_modules/country-flag-icons/3x2"
   const files = () => readdirSync(dir).filter((f) => /^[A-Z0-9-]+\.svg$/.test(f))
   return {
-    name: "inkpond-flags",
+    name: "pulsar-flags",
     resolveId: (id) => (id === "virtual:flag-codes" ? "\0virtual:flag-codes" : undefined),
     load(id) {
       if (id !== "\0virtual:flag-codes") return
@@ -75,7 +75,7 @@ function flags(): Plugin {
  */
 function preloadFont(): Plugin {
   return {
-    name: "inkpond-preload-font",
+    name: "pulsar-preload-font",
     apply: "build",
     transformIndexHtml: {
       order: "post",

@@ -61,12 +61,16 @@ const pick = (saved: Record<string, unknown>) =>
 /** What the page shows until the hub's answer arrives, and whenever it does not. */
 export const DEFAULTS = pick({})
 
-const CACHE_KEY = "inkpond:config"
+const CACHE_KEY = "pulsar:config"
+const LEGACY_CACHE_KEY = "inkpond:config"
 
 /** Last validated settings saved in this browser, for immediate mount across navigations. */
 export function cachedConfig(): Config | null {
   try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(CACHE_KEY) : null
+    const raw =
+      typeof localStorage !== "undefined"
+        ? (localStorage.getItem(CACHE_KEY) ?? localStorage.getItem(LEGACY_CACHE_KEY))
+        : null
     if (!raw) return null
     const parsed = JSON.parse(raw)
     return parsed && typeof parsed === "object" ? pick(parsed as Record<string, unknown>) : null
@@ -77,11 +81,10 @@ export function cachedConfig(): Config | null {
 
 /**
  * The operator's settings over the defaults declared in theme.json, which the
- * hub does not store. Any failure, a hub predating settings (404) included,
- * renders the defaults rather than an error.
+ * store does not persist when unchanged. Any failure renders defaults.
  */
 export function loadConfig(): Promise<Config> {
-  return api<Record<string, unknown>>(`/themes/${manifest.short}/config`)
+  return api<Record<string, unknown>>("/config")
     .then((saved) => {
       const cfg = pick(saved && typeof saved === "object" ? saved : {})
       try {

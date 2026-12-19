@@ -19,7 +19,11 @@
 (() => {
   const q = new URLSearchParams(location.search)
   if (q.has("reset")) {
-    for (const key of ["theme", "demo:config", "inkpond:config", "inkpond:mode", "inkpond:pond", "inkpond:sort", "inkpond:view"]) {
+    for (const key of [
+      "theme", "demo:config",
+      "pulsar:config", "pulsar:mode", "pulsar:pond", "pulsar:scene", "pulsar:scene-site", "pulsar:sort", "pulsar:view", "pulsar:lang",
+      "inkpond:config", "inkpond:mode", "inkpond:pond", "inkpond:sort", "inkpond:view",
+    ]) {
       localStorage.removeItem(key)
     }
     try {
@@ -29,6 +33,7 @@
   if (q.has("theme")) localStorage.setItem("theme", q.get("theme"))
   if (q.has("config")) {
     localStorage.setItem("demo:config", q.get("config"))
+    localStorage.removeItem("pulsar:config")
     localStorage.removeItem("inkpond:config")
   }
 
@@ -37,7 +42,7 @@
     try {
       const url = new URL(typeof input === "string" ? input : input.url, location.href)
       const saved = localStorage.getItem("demo:config")
-      if (saved && /^\/api\/themes\/[^/]+\/config$/.test(url.pathname) && (init?.method ?? "GET") === "GET") {
+      if (saved && (url.pathname === "/api/config" || /^\/api\/themes\/[^/]+\/config$/.test(url.pathname)) && (init?.method ?? "GET") === "GET") {
         return Promise.resolve(new Response(saved, { headers: { "content-type": "application/json" } }))
       }
     } catch {}

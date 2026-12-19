@@ -3,7 +3,7 @@ import { flushSync } from "react-dom"
 import { EmptyState } from "@/components/EmptyState"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { BackIcon, DoorIcon, RippleIcon, SearchIcon } from "@/components/icons"
-import { LangMenu, SceneMenu, ThemeMenu, type SceneChoice, type SceneId, type ThemeChoice } from "@/components/ThemeMenu"
+import { LangMenu, SceneMenu, ThemeMenu, type SceneChoice, type SceneId, type ThemeChoice } from "@/components/HeaderMenus"
 import { currencyForLang, detectLang, I18nProvider, isLang, stringsFor, type Lang } from "@/lib/i18n"
 
 import { Hero, type HeroVariant } from "@/components/Hero"
@@ -83,7 +83,7 @@ function syncFavicon(href: string) {
 }
 
 function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
-  document.title = [nodeName, siteName || "Monitor"].filter(Boolean).join(" · ")
+  document.title = [nodeName, siteName || "Pulsar"].filter(Boolean).join(" · ")
 }
 
 type Me = { authed: boolean; github: boolean; site_name: string; public_page: boolean; history_days?: number; site?: string }
@@ -113,7 +113,10 @@ const prefetchDetail = () => {
 // Storage can be switched off for the site, and then even reading it throws.
 function stored(key: string): string | null {
   try {
-    return localStorage.getItem(key)
+    const val = localStorage.getItem(key)
+    if (val !== null) return val
+    if (key.startsWith("pulsar:")) return localStorage.getItem(`inkpond:${key.slice(7)}`)
+    return null
   } catch {
     return null
   }
@@ -297,7 +300,7 @@ const DARK_MEDIA = matchMedia("(prefers-color-scheme: dark)")
 
 function useTheme(mode: Config["color_mode"] | null) {
   const [saved, setSaved] = useState(() => stored("theme"))
-  const [remembered] = useState(() => stored("inkpond:mode"))
+  const [remembered] = useState(() => stored("pulsar:mode"))
   const system = useSyncExternalStore(
     (notify) => {
       DARK_MEDIA.addEventListener("change", notify)
@@ -310,7 +313,7 @@ function useTheme(mode: Config["color_mode"] | null) {
 
   useEffect(() => applyPalette(dark), [dark])
   useEffect(() => {
-    if (mode) store("inkpond:mode", mode)
+    if (mode) store("pulsar:mode", mode)
   }, [mode])
 
   const choice: ThemeChoice = saved === "light" || saved === "dark" ? saved : "auto"
@@ -349,10 +352,10 @@ export default function App() {
     [settings.show_ping, settings.ping_hours],
   )
   const [savedScene, setSavedScene] = useState<SceneId | null>(() => {
-    const s = stored("inkpond:scene")
+    const s = stored("pulsar:scene")
     return isSceneId(s) ? s : null
   })
-  const [sceneOn, setSceneOn] = useState(() => stored("inkpond:pond") !== "off")
+  const [sceneOn, setSceneOn] = useState(() => stored("pulsar:pond") !== "off")
   const defaultScene: SceneId = isSceneId(config?.scene) ? config.scene : "wraith"
   const lastScene: SceneId = savedScene ?? defaultScene
   const sceneChoice: SceneChoice = sceneOn ? lastScene : "off"
@@ -364,18 +367,18 @@ export default function App() {
     applyFamily(family)
   }, [family])
   useEffect(() => {
-    if (config?.scene && isSceneId(config.scene)) store("inkpond:scene-site", config.scene)
+    if (config?.scene && isSceneId(config.scene)) store("pulsar:scene-site", config.scene)
   }, [config?.scene])
 
   const pickScene = (next: SceneChoice) => {
     if (next === sceneChoice) return
     const commit = () => {
       if (next === "off") {
-        store("inkpond:pond", "off")
+        store("pulsar:pond", "off")
         setSceneOn(false)
       } else {
-        store("inkpond:pond", "on")
-        store("inkpond:scene", next)
+        store("pulsar:pond", "on")
+        store("pulsar:scene", next)
         setSavedScene(next)
         setSceneOn(true)
         applyFamily(familyOf(next))
@@ -417,12 +420,12 @@ export default function App() {
   const nodesEnabled = !IS_ADMIN_ROUTE && !meError && (!me || me.public_page || me.authed)
   const { nodes, error, closed } = useNodes(nodesEnabled)
   const [filters, setFilters] = useState<Filters>(() => {
-    const sort = stored("inkpond:sort")
+    const sort = stored("pulsar:sort")
     return { ...NO_FILTERS, sort: isSortKey(sort) ? sort : "default" }
   })
-  useEffect(() => store("inkpond:sort", filters.sort), [filters.sort])
-  const [layout, setLayout] = useState<"cards" | "table">(() => (stored("inkpond:view") === "table" ? "table" : "cards"))
-  useEffect(() => store("inkpond:view", layout), [layout])
+  useEffect(() => store("pulsar:sort", filters.sort), [filters.sort])
+  const [layout, setLayout] = useState<"cards" | "table">(() => (stored("pulsar:view") === "table" ? "table" : "cards"))
+  useEffect(() => store("pulsar:view", layout), [layout])
 
   const loadMe = useCallback(() => {
     return api<Me>("/me")
@@ -482,11 +485,11 @@ export default function App() {
   useEffect(() => syncTitle(selected?.name, me?.site_name), [selected?.name, me?.site_name])
 
   const [lang, setLang] = useState<Lang>(() => {
-    const saved = stored("inkpond:lang")
+    const saved = stored("pulsar:lang")
     return isLang(saved) ? saved : detectLang()
   })
   const pickLang = useCallback((next: Lang) => {
-    store("inkpond:lang", next)
+    store("pulsar:lang", next)
     setLang(next)
   }, [])
   useEffect(() => {
@@ -564,7 +567,7 @@ export default function App() {
             onClick={() => go(null)}
           >
             <img src={iconHref} alt="" className="size-5 shrink-0" />
-            <span className="truncate text-[15px]">{me.site_name || "Monitor"}</span>
+            <span className="truncate text-[15px]">{me.site_name || "Pulsar"}</span>
           </button>
           <div data-sky-dim="" data-pond-dim="" data-ink-dim="" className="flex shrink-0 items-center gap-1">
             <a
@@ -613,7 +616,7 @@ export default function App() {
       </div>
 
       <main ref={listRef} id="nodes" tabIndex={-1} className="mx-auto w-full max-w-[1320px] flex-1 scroll-mt-4 px-4 pb-10 outline-none sm:px-6">
-        {open === null && <h1 className="sr-only">{me.site_name || "Monitor"} · {t.nodeListAria}</h1>}
+        {open === null && <h1 className="sr-only">{me.site_name || "Pulsar"} · {t.nodeListAria}</h1>}
         <div key={open === null ? "list" : "detail"} className={cn("space-y-5", navigated && "route-main-enter")}>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
@@ -687,7 +690,7 @@ export default function App() {
       <footer ref={footRef} className="mx-auto w-full max-w-[1320px] px-4 pt-4 pb-10 text-center text-xs text-muted-foreground sm:px-6">
         {settings.footer.trim() && <p className="mb-1 break-words">{settings.footer.trim()}</p>}
         <p>
-          <a className="hover:text-foreground" href="https://github.com/monitor-probe/monitor" target="_blank" rel="noreferrer">Monitor</a>
+          <a className="hover:text-foreground" href="https://github.com/murelux/pulsar" target="_blank" rel="noreferrer">Pulsar</a>
           <span className="mx-1.5 opacity-50">·</span>
           {sceneAttribution(lastScene, t)}
         </p>
