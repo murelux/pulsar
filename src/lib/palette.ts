@@ -19,33 +19,11 @@ export const FADE = 560
 
 let fading: ReturnType<typeof setTimeout> | undefined
 let swapSeq = 0
-let globeSync: (() => void) | null = null
-let mapSync: (() => void) | null = null
-
-/** Registers the mounted Globe's immediate repaint hook without eagerly bundling Globe.tsx. */
-export function registerGlobeSync(fn: (() => void) | null) {
-  globeSync = fn
-}
-
-/** Registers the mounted InkMap's immediate repaint hook without eagerly bundling InkMap.tsx. */
-export function registerMapSync(fn: (() => void) | null) {
-  mapSync = fn
-}
-
-export function syncGlobeTheme() {
-  globeSync?.()
-}
-
-export function syncMapTheme() {
-  mapSync?.()
-}
 
 export function syncAllVisuals() {
   syncRealm()
   syncPond()
   syncBamboo()
-  syncGlobeTheme()
-  syncMapTheme()
 }
 
 /** Applies the active theme-family class (`wraith`, `pond`, or `ink`) on the root element. */
@@ -103,8 +81,6 @@ export function applyPalette(dark: boolean, animate = false, afterToggle?: () =>
   const toggle = () => {
     root.classList.toggle("dark", dark)
     afterToggle?.()
-    syncGlobeTheme()
-    syncMapTheme()
   }
   if (
     blend &&
@@ -129,8 +105,6 @@ export function applyPalette(dark: boolean, animate = false, afterToggle?: () =>
   root.classList.add("palette-fade")
   root.classList.toggle("dark", dark)
   afterToggle?.()
-  syncGlobeTheme()
-  syncMapTheme()
   clearTimeout(fading)
   fading = setTimeout(() => root.classList.remove("palette-fade"), FADE + 80)
 }

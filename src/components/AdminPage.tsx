@@ -15,6 +15,7 @@ import {
   adminUpdateSettings,
   type AdminNode,
   type AdminSettings,
+  type ProbeRegionConfig,
 } from "@/lib/admin"
 import { trafficBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -364,6 +365,7 @@ export function AdminPage() {
         site_name: settings.site_name,
         history_days: settings.history_days,
         theme_config: settings.theme_config,
+        probe_config: settings.probe_config,
       })
       setSettings(saved)
       try {
@@ -394,6 +396,49 @@ export function AdminPage() {
       setBusyAction(null)
     }
   }
+
+  const updateProbeRegion = (idx: number, patch: Partial<ProbeRegionConfig>) => {
+    setSettings((cur) => {
+      if (!cur) return cur
+      const regions = cur.probe_config.regions.map((r, i) => (i === idx ? { ...r, ...patch } : r))
+      return { ...cur, probe_config: { ...cur.probe_config, regions } }
+    })
+  }
+
+  const addProbeRegion = () => {
+    setSettings((cur) => {
+      if (!cur || cur.probe_config.regions.length >= 8) return cur
+      const next: ProbeRegionConfig = {
+        region: "",
+        ct_tcp: "",
+        ct_udp: "",
+        cu_tcp: "",
+        cu_udp: "",
+        cm_tcp: "",
+        cm_udp: "",
+      }
+      return {
+        ...cur,
+        probe_config: { ...cur.probe_config, regions: [...cur.probe_config.regions, next] },
+      }
+    })
+  }
+
+  const removeProbeRegion = (idx: number) => {
+    setSettings((cur) => {
+      if (!cur) return cur
+      const regions = cur.probe_config.regions.filter((_, i) => i !== idx)
+      return { ...cur, probe_config: { ...cur.probe_config, regions } }
+    })
+  }
+
+  const countConfiguredProbes = (regions: ProbeRegionConfig[]) =>
+    regions.reduce(
+      (sum, r) =>
+        sum +
+        [r.ct_tcp, r.ct_udp, r.cu_tcp, r.cu_udp, r.cm_tcp, r.cm_udp].filter((v) => v.trim().length > 0).length,
+      0,
+    )
 
   const origin = typeof location !== "undefined" ? location.origin : ""
   const installCmd = revealedToken
@@ -815,6 +860,172 @@ export function AdminPage() {
           {settings && (
             <section className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-semibold">
+                  全局探测目标（{countConfiguredProbes(settings.probe_config.regions)} / 16）
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={BTN}
+                    onClick={addProbeRegion}
+                    disabled={busy || settings.probe_config.regions.length >= 8}
+                  >
+                    新增地区
+                  </button>
+                  <button type="button" className={BTN_PRIMARY} onClick={() => void saveSettings()} disabled={busy}>
+                    {busyAction === "saveSettings" ? "保存中…" : "保存探测目标"}
+                  </button>
+                </div>
+              </div>
+              <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className={LABEL}>
+                    <span className="text-muted-foreground">探测间隔（秒，5-300）</span>
+                    <input
+                      className={INPUT}
+                      type="number"
+                      min="5"
+                      max="300"
+                      value={settings.probe_config.interval_seconds}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          probe_config: {
+                            ...settings.probe_config,
+                            interval_seconds: Math.max(5, Math.min(300, Number(e.target.value) || 30)),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className={LABEL}>
+                    <span className="text-muted-foreground">超时（毫秒，200-10000）</span>
+                    <input
+                      className={INPUT}
+                      type="number"
+                      min="200"
+                      max="10000"
+                      value={settings.probe_config.timeout_ms}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          probe_config: {
+                            ...settings.probe_config,
+                            timeout_ms: Math.max(200, Math.min(10000, Number(e.target.value) || 2500)),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <p className="min-w-0 self-end text-xs break-words text-muted-foreground sm:col-span-2">
+                    按地区统一填写三网 host:port（留空跳过），最多下发 16 条；推送模式采集器（v1.2.0+）上报时会自动热更新。
+                  </p>
+                </div>
+
+                {settings.probe_config.regions.length === 0 ? (
+                  <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                    暂无探测地区，点击「新增地区」添加。
+                  </p>
+                ) : (
+                  <div className="grid min-w-0 gap-3">
+                    {settings.probe_config.regions.map((r, idx) => (
+                      <div key={idx} className="min-w-0 space-y-3 rounded-lg border border-border/70 bg-background/40 p-3 sm:p-4">
+                        <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
+                          <label className={cn(LABEL, "w-full sm:w-44")}>
+                            <span className="text-muted-foreground">地区名称</span>
+                            <input
+                              className={INPUT}
+                              value={r.region}
+                              onChange={(e) => updateProbeRegion(idx, { region: e.target.value })}
+                              placeholder="例如 北京 / 上海 / 深圳"
+                              maxLength={16}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className={cn(BTN, "text-hot hover:border-hot/40")}
+                            onClick={() => removeProbeRegion(idx)}
+                            disabled={busy}
+                          >
+                            删除地区
+                          </button>
+                        </div>
+                        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+                          <div className="min-w-0 space-y-2">
+                            <p className="text-[11px] font-medium text-muted-foreground">电信</p>
+                            <label className={LABEL}>
+                              <span className="text-muted-foreground">TCP 目标</span>
+                              <input
+                                className={INPUT}
+                                value={r.ct_tcp}
+                                onChange={(e) => updateProbeRegion(idx, { ct_tcp: e.target.value })}
+                                placeholder="host:80"
+                              />
+                            </label>
+                            <label className={LABEL}>
+                              <span className="text-muted-foreground">UDP DNS 目标</span>
+                              <input
+                                className={INPUT}
+                                value={r.ct_udp}
+                                onChange={(e) => updateProbeRegion(idx, { ct_udp: e.target.value })}
+                                placeholder="ip:53"
+                              />
+                            </label>
+                          </div>
+                          <div className="min-w-0 space-y-2">
+                            <p className="text-[11px] font-medium text-muted-foreground">联通</p>
+                            <label className={LABEL}>
+                              <span className="text-muted-foreground">TCP 目标</span>
+                              <input
+                                className={INPUT}
+                                value={r.cu_tcp}
+                                onChange={(e) => updateProbeRegion(idx, { cu_tcp: e.target.value })}
+                                placeholder="host:80"
+                              />
+                            </label>
+                            <label className={LABEL}>
+                              <span className="text-muted-foreground">UDP DNS 目标</span>
+                              <input
+                                className={INPUT}
+                                value={r.cu_udp}
+                                onChange={(e) => updateProbeRegion(idx, { cu_udp: e.target.value })}
+                                placeholder="ip:53"
+                              />
+                            </label>
+                          </div>
+                          <div className="min-w-0 space-y-2">
+                            <p className="text-[11px] font-medium text-muted-foreground">移动</p>
+                            <label className={LABEL}>
+                              <span className="text-muted-foreground">TCP 目标</span>
+                              <input
+                                className={INPUT}
+                                value={r.cm_tcp}
+                                onChange={(e) => updateProbeRegion(idx, { cm_tcp: e.target.value })}
+                                placeholder="host:80"
+                              />
+                            </label>
+                            <label className={LABEL}>
+                              <span className="text-muted-foreground">UDP DNS 目标</span>
+                              <input
+                                className={INPUT}
+                                value={r.cm_udp}
+                                onChange={(e) => updateProbeRegion(idx, { cm_udp: e.target.value })}
+                                placeholder="ip:53"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </section>
+          )}
+
+          {settings && (
+            <section className="min-w-0 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-base font-semibold">站点与主题设置</h2>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={BTN} onClick={() => void resetAll()} disabled={busy}>
@@ -917,22 +1128,6 @@ export function AdminPage() {
                       <option value="24">最近 24 小时</option>
                     </select>
                   </label>
-                  <label className={cn(LABEL, "sm:col-span-2")}>
-                    <span className="text-muted-foreground">三网探测点名称（逗号分隔）</span>
-                    <input
-                      className={INPUT}
-                      value={settings.theme_config.ping_probes}
-                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, ping_probes: e.target.value } })}
-                    />
-                  </label>
-                  <label className={LABEL}>
-                    <span className="text-muted-foreground">墨竹竖排题跋（留空不显示）</span>
-                    <input
-                      className={INPUT}
-                      value={settings.theme_config.inscription}
-                      onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, inscription: e.target.value } })}
-                    />
-                  </label>
                   <label className={cn(LABEL, "sm:col-span-2 lg:col-span-3")}>
                     <span className="text-muted-foreground">页首公告</span>
                     <textarea
@@ -956,7 +1151,7 @@ export function AdminPage() {
                       ["pond", "启用背景场景"],
                       ["pond_feed", "锦鲤点击投喂"],
                       ["show_summary", "显示总览"],
-                      ["show_globe", "显示地球仪/地区"],
+                      ["show_globe", "显示地区筛选"],
                       ["show_toolbar", "显示搜索排序"],
                       ["show_price", "显示价格"],
                       ["show_cost", "显示支出统计"],

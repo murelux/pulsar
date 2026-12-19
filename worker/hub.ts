@@ -5,12 +5,15 @@ import {
   bucketMetrics,
   bucketPings,
   constantTimeEqual,
+  DEFAULT_PROBE_CONFIG,
   DEFAULT_THEME_CONFIG,
   discoverVpcBindings,
   generateNodeToken,
   HOUR_RETENTION_SECONDS,
   MINUTE_RETENTION_SECONDS,
+  probesVersion,
   sanitizeNodePatch,
+  sanitizeProbeConfig,
   sanitizeSettingsPatch,
   serializeNode,
   sha256Hex,
@@ -18,6 +21,7 @@ import {
   type MetricRow,
   type NodePatch,
   type NodeRecord,
+  type ProbeTargetConfig,
   type SettingsPatch,
   type SiteSettings,
 } from "./model.ts"
@@ -152,6 +156,7 @@ export class PulsarHub extends DurableObject<Env> {
           public_page: true,
           history_days: SITE_CONFIG.history_days,
           theme_config: { ...DEFAULT_THEME_CONFIG, ...SITE_CONFIG.theme_config },
+          probe_config: DEFAULT_PROBE_CONFIG,
         }
         sql.exec("INSERT INTO settings (id, data) VALUES (1, ?)", JSON.stringify(seed))
         this.settingsCache = seed
@@ -185,6 +190,7 @@ export class PulsarHub extends DurableObject<Env> {
         ...SITE_CONFIG.theme_config,
         ...(raw.theme_config && typeof raw.theme_config === "object" ? raw.theme_config : {}),
       },
+      probe_config: sanitizeProbeConfig(raw.probe_config) ?? DEFAULT_PROBE_CONFIG,
     }
   }
 
@@ -390,7 +396,16 @@ export class PulsarHub extends DurableObject<Env> {
     }
   }
 
-  async handleReport(bearerToken: string, snap: AgentSnapshot): Promise<{ ok: boolean; status: number }> {
+  async handleReport(
+    bearerToken: string,
+    snap: AgentSnapshot,
+    clientProbesVersion = "",
+  ): Promise<{
+    ok: boolean
+    status: number
+    probes_version?: string
+    probes_config?: { interval_seconds: number; timeout_ms: number; probes: ProbeTargetConfig[] }
+  }> {
     const tokenHash = await sha256Hex(bearerToken)
     let matched: NodeRecord | undefined
     for (const node of this.liveNodes.values()) {
@@ -420,7 +435,21 @@ export class PulsarHub extends DurableObject<Env> {
       this.lastHistorySec.set(matched.id, nowSec)
     }
     this.broadcast()
-    return { ok: true, status: 200 }
+    const cfg = this.loadSettings().probe_config ?? DEFAULT_PROBE_CONFIG
+    const ver = probesVersion(cfg)
+    if (clientProbesVersion !== ver) {
+      return {
+        ok: true,
+        status: 200,
+        probes_version: ver,
+        probes_config: {
+          interval_seconds: cfg.interval_seconds,
+          timeout_ms: cfg.timeout_ms,
+          probes: cfg.probes,
+        },
+      }
+    }
+    return { ok: true, status: 200, probes_version: ver }
   }
 
   async pollAll(persistHistory: boolean): Promise<{ ok: number; failed: number }> {
@@ -506,6 +535,7 @@ export class PulsarHub extends DurableObject<Env> {
         ...cur.theme_config,
         ...(patch.theme_config ?? {}),
       },
+      probe_config: patch.probe_config ?? cur.probe_config ?? DEFAULT_PROBE_CONFIG,
     }
     this.saveSettings(next)
     return { ...next, vpc_bindings: this.getVpcBindings() }
@@ -517,6 +547,7 @@ export class PulsarHub extends DurableObject<Env> {
       public_page: true,
       history_days: SITE_CONFIG.history_days,
       theme_config: { ...DEFAULT_THEME_CONFIG, ...SITE_CONFIG.theme_config },
+      probe_config: DEFAULT_PROBE_CONFIG,
     }
     this.saveSettings(seedSettings)
     for (const cfg of NODES_CONFIG) {

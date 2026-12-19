@@ -2,32 +2,13 @@ import { lazy, memo, Suspense, useEffect, useRef, useState } from "react"
 import { InIcon, OutIcon } from "@/components/icons"
 
 import { daysLeft, deployed } from "@/components/NodeCard"
-import { RegionChips, Regions } from "@/components/Regions"
+import { RegionChips } from "@/components/Regions"
 import { type Node } from "@/lib/api"
 import { monthly, remaining, sum, type Rates } from "@/lib/cost"
 import { money, pct, trafficBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-export type HeroVariant = "globe" | "scroll" | "map" | "pine"
-
-type InkMapComponent = typeof import("@/components/InkMap").InkMap
-let mapReady: InkMapComponent | null = null
-let mapRequest: Promise<{ default: InkMapComponent }> | null = null
-const loadInkMap = () =>
-  (mapRequest ??= import("@/components/InkMap")
-    .then((m) => {
-      mapReady = m.InkMap
-      return { default: m.InkMap }
-    })
-    .catch((e: unknown) => {
-      mapRequest = null
-      throw e
-    }))
-const LazyInkMap = lazy(loadInkMap)
-
-export function preloadInkMap() {
-  void loadInkMap().catch(() => {})
-}
+export type HeroVariant = "plain" | "pine"
 
 type PineStatusComponent = typeof import("@/components/PineStatus").PineStatus
 let pineReady: PineStatusComponent | null = null
@@ -131,31 +112,6 @@ function inOrder({ cny, usd, primary }: { cny: number; usd: number; primary: "CN
  * The block is `data-pond-avoid`: the fish swim round it and fade beneath it;
  * and `data-sky-dim`: the ghosts drift through it, fading under the text.
  */
-function ScrollInscription({ text }: { text: string }) {
-  const clean = text.trim()
-  if (!clean) return <div className="hidden lg:block" aria-hidden />
-  const lines = clean
-    .split(/[·、，,\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 3)
-
-  return (
-    <div className="pointer-events-none hidden select-none items-start justify-start pt-3 pl-6 lg:flex xl:pl-12" aria-hidden>
-      <div data-ink-dim="" className="flex flex-row-reverse items-start gap-3">
-        {lines.map((line, idx) => (
-          <div key={`${idx}-${line}`} className={cn("flex flex-col items-center gap-2.5", idx > 0 && "mt-5")}>
-            <p className="ink-vertical font-serif-ink text-[15px] leading-none tracking-[0.34em] text-foreground/60 xl:text-[16px]">
-              {line}
-            </p>
-            {idx === lines.length - 1 && <span className="ink-seal opacity-85">竹</span>}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, primary, onOpen }: {
   nodes: Node[]
   scope: Node[]
@@ -312,8 +268,7 @@ export const Hero = memo(function Hero({
   onOpen,
   summary,
   globe,
-  variant = "globe",
-  inscription = "",
+  variant = "plain",
   cost,
   rates,
   primary,
@@ -326,15 +281,14 @@ export const Hero = memo(function Hero({
   summary: boolean
   globe: boolean
   variant?: HeroVariant
-  inscription?: string
   cost: boolean
   rates: Rates
   primary: "CNY" | "USD"
 }) {
   const hasCountries = scope.some((n) => n.country)
-  if (variant !== "globe") {
-    const showChips = variant !== "map" && globe && hasCountries
-    const MapComp = mapReady ?? LazyInkMap
+  const showChips = globe && hasCountries
+
+  if (variant === "pine") {
     const PineComp = pineReady ?? LazyPineStatus
     const rightFallback = (
       <div className="flex flex-col items-center lg:items-end" aria-hidden>
@@ -342,27 +296,6 @@ export const Hero = memo(function Hero({
         <div className="mt-1.5 h-5" />
       </div>
     )
-    const right =
-      variant === "map" ? (
-        <Suspense fallback={rightFallback}>
-          <MapComp nodes={scope} selected={region} onPick={onRegion} />
-        </Suspense>
-      ) : variant === "pine" ? (
-        <Suspense fallback={rightFallback}>
-          <PineComp nodes={nodes} onOpen={onOpen} />
-        </Suspense>
-      ) : (
-        <ScrollInscription text={inscription} />
-      )
-
-    if (!summary && !showChips && variant === "scroll") {
-      return (
-        <section aria-label="概览" className="relative mx-auto flex w-full max-w-[1320px] justify-end px-4 pt-4 pb-10 sm:px-6 sm:pb-14">
-          {right}
-        </section>
-      )
-    }
-
     return (
       <section
         aria-label="概览"
@@ -387,35 +320,36 @@ export const Hero = memo(function Hero({
         ) : (
           <div aria-hidden />
         )}
-        {right}
+        <Suspense fallback={rightFallback}>
+          <PineComp nodes={nodes} onOpen={onOpen} />
+        </Suspense>
       </section>
     )
   }
 
-  const showGlobe = globe && hasCountries
-  if (!summary && !showGlobe) return <div className="h-24" />
+  if (!summary && !showChips) return <div className="h-24" />
   return (
     <section
       aria-label="概览"
-      className={cn(
-        "relative mx-auto grid w-full max-w-[1320px] items-center gap-x-10 gap-y-6 px-4 pt-4 pb-8 sm:gap-y-10 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 xl:gap-x-16 [.tall-scene_&]:sm:pb-20 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-28",
-        summary && showGlobe && "lg:grid-cols-[minmax(0,1fr)_auto]",
-      )}
+      className="relative mx-auto w-full max-w-[1320px] px-4 pt-4 pb-8 sm:px-6 sm:pb-12 lg:pt-6 lg:pb-14 [.tall-scene_&]:sm:pb-20 [.tall-scene_&]:lg:pb-36 [.tall-scene_&]:xl:pb-28"
     >
-      {summary && (
+      {summary ? (
         <Overview
           nodes={nodes}
           scope={scope}
           region={region}
           onRegion={onRegion}
-          showChips={false}
+          showChips={showChips}
           cost={cost}
           rates={rates}
           primary={primary}
           onOpen={onOpen}
         />
+      ) : (
+        <div data-sky-dim="" data-pond-dim="" data-ink-dim="">
+          <RegionChips nodes={scope} selected={region} onPick={onRegion} />
+        </div>
       )}
-      {showGlobe && <Regions nodes={scope} selected={region} onPick={onRegion} />}
     </section>
   )
 })

@@ -24,7 +24,13 @@ import (
 	"time"
 )
 
-const version = "1.1.0"
+const version = "1.2.0"
+
+type ReportResponse struct {
+	OK            bool             `json:"ok"`
+	ProbesVersion string           `json:"probes_version"`
+	ProbesConfig  *ProbeConfigFile `json:"probes_config"`
+}
 
 type ProbeConfigFile struct {
 	IntervalSeconds int           `json:"interval_seconds"`
@@ -80,8 +86,9 @@ type collector struct {
 	rootDir  string
 	probeCfg ProbeConfigFile
 
-	mu     sync.RWMutex
-	probes []ProbeSample
+	mu            sync.RWMutex
+	probes        []ProbeSample
+	probesVersion string
 
 	staticOnce sync.Once
 	osName     string
@@ -418,13 +425,21 @@ func round2(v float64) float64 {
 }
 
 func (c *collector) runProbesOnce() {
-	if len(c.probeCfg.Probes) == 0 {
+	c.mu.RLock()
+	cfg := c.probeCfg
+	probes := make([]ProbeTarget, len(cfg.Probes))
+	copy(probes, cfg.Probes)
+	c.mu.RUnlock()
+	if len(probes) == 0 {
+		c.mu.Lock()
+		c.probes = []ProbeSample{}
+		c.mu.Unlock()
 		return
 	}
-	timeout := time.Duration(c.probeCfg.TimeoutMS) * time.Millisecond
-	results := make([]ProbeSample, len(c.probeCfg.Probes))
+	timeout := time.Duration(cfg.TimeoutMS) * time.Millisecond
+	results := make([]ProbeSample, len(probes))
 	var wg sync.WaitGroup
-	for i, p := range c.probeCfg.Probes {
+	for i, p := range probes {
 		wg.Add(1)
 		go func(idx int, target ProbeTarget) {
 			defer wg.Done()
@@ -456,37 +471,56 @@ func (c *collector) runProbesOnce() {
 	c.mu.Unlock()
 }
 
+func (c *collector) getProbesVersion() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.probesVersion
+}
+
+func (c *collector) applyRemoteProbeConfig(ver string, raw ProbeConfigFile) {
+	clean := normalizeProbeConfig(raw)
+	c.mu.Lock()
+	c.probeCfg = clean
+	c.probesVersion = ver
+	c.mu.Unlock()
+	log.Printf("updated probe config from server (version=%s, targets=%d, interval=%ds)", ver, len(clean.Probes), clean.IntervalSeconds)
+	go c.runProbesOnce()
+}
+
 func (c *collector) startProber(stop <-chan struct{}) {
-	if len(c.probeCfg.Probes) == 0 {
-		return
-	}
 	go func() {
 		c.runProbesOnce()
-		ticker := time.NewTicker(time.Duration(c.probeCfg.IntervalSeconds) * time.Second)
-		defer ticker.Stop()
 		for {
+			c.mu.RLock()
+			intervalSec := c.probeCfg.IntervalSeconds
+			c.mu.RUnlock()
+			if intervalSec < 5 {
+				intervalSec = 30
+			}
+			timer := time.NewTimer(time.Duration(intervalSec) * time.Second)
 			select {
 			case <-stop:
+				timer.Stop()
 				return
-			case <-ticker.C:
+			case <-timer.C:
 				c.runProbesOnce()
 			}
 		}
 	}()
 }
 
-func loadProbeConfig(path string) ProbeConfigFile {
-	if path == "" {
-		return ProbeConfigFile{}
+func normalizeProbeConfig(cfg ProbeConfigFile) ProbeConfigFile {
+	if cfg.IntervalSeconds < 5 {
+		cfg.IntervalSeconds = 30
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ProbeConfigFile{}
+	if cfg.IntervalSeconds > 300 {
+		cfg.IntervalSeconds = 300
 	}
-	var cfg ProbeConfigFile
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		log.Printf("failed to parse probe config %s: %v", path, err)
-		return ProbeConfigFile{}
+	if cfg.TimeoutMS < 200 {
+		cfg.TimeoutMS = 2500
+	}
+	if cfg.TimeoutMS > 10000 {
+		cfg.TimeoutMS = 10000
 	}
 	const maxProbes = 16
 	valid := make([]ProbeTarget, 0, len(cfg.Probes))
@@ -507,6 +541,22 @@ func loadProbeConfig(path string) ProbeConfigFile {
 	}
 	cfg.Probes = valid
 	return cfg
+}
+
+func loadProbeConfig(path string) ProbeConfigFile {
+	if path == "" {
+		return ProbeConfigFile{}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ProbeConfigFile{}
+	}
+	var cfg ProbeConfigFile
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		log.Printf("failed to parse probe config %s: %v", path, err)
+		return ProbeConfigFile{}
+	}
+	return normalizeProbeConfig(cfg)
 }
 
 func isLoopbackHost(host string) bool {
@@ -561,28 +611,38 @@ func newMux(c *collector) *http.ServeMux {
 	return mux
 }
 
-func sendReport(ctx context.Context, client *http.Client, pushURL, token string, snap Snapshot) error {
+func sendReport(ctx context.Context, client *http.Client, pushURL, token, probesVersion string, snap Snapshot) (*ReportResponse, error) {
 	body, err := json.Marshal(snap)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pushURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("authorization", "Bearer "+token)
 	req.Header.Set("user-agent", "pulsar-agent/"+version)
+	if probesVersion != "" {
+		req.Header.Set("x-probes-version", probesVersion)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("report HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("report HTTP %d", resp.StatusCode)
 	}
-	return nil
+	if len(respBytes) == 0 {
+		return nil, nil
+	}
+	var parsed ReportResponse
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return nil, nil
+	}
+	return &parsed, nil
 }
 
 func runPushLoop(ctx context.Context, c *collector, pushURL, token string, interval time.Duration) {
@@ -599,7 +659,7 @@ func runPushLoop(ctx context.Context, c *collector, pushURL, token string, inter
 			return
 		case <-timer.C:
 			reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			err := sendReport(reqCtx, client, pushURL, token, c.snapshot())
+			reply, err := sendReport(reqCtx, client, pushURL, token, c.getProbesVersion(), c.snapshot())
 			cancel()
 			if err != nil {
 				log.Printf("push failed: %v (retry in %s)", err, backoff)
@@ -609,6 +669,9 @@ func runPushLoop(ctx context.Context, c *collector, pushURL, token string, inter
 					backoff = 30 * time.Second
 				}
 			} else {
+				if reply != nil && reply.ProbesConfig != nil && reply.ProbesVersion != "" {
+					c.applyRemoteProbeConfig(reply.ProbesVersion, *reply.ProbesConfig)
+				}
 				backoff = time.Second
 				timer.Reset(interval)
 			}

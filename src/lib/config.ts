@@ -14,14 +14,12 @@ export type Config = {
   primary_currency: "CNY" | "USD"
   live_rates: boolean
   show_ping: boolean
-  ping_probes: string
   ping_hours: "1" | "6" | "24"
   pond: boolean
   scene: "wraith" | "pond" | "bamboo" | "plum" | "pine"
   pond_feed: boolean
   pond_fish: "auto" | "few" | "many"
   bamboo_density: "sparse" | "medium" | "lush"
-  inscription: string
 }
 
 type Field = {

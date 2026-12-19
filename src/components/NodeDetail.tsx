@@ -8,7 +8,14 @@ import {
   CHART_MARGIN, isDense, PALETTE, pct, Placeholder, RING, Swatch, axisWidth, binaryAxis, useNarrow,
 } from "@/components/detail/chart"
 import { history, type Node } from "@/lib/api"
-import { probeProtocol, stripProbeProtocol } from "@/lib/latency"
+import {
+  compareLatencyAsc,
+  MID_MS,
+  parseProbeMeta,
+  SLOW_MS,
+  stripProbeProtocol,
+  type ProbeCarrier,
+} from "@/lib/latency"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
@@ -218,6 +225,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   const hours = picked[tab]
   const [smooth, setSmooth] = useState(false)
   const [pingProto, setPingProto] = useState<"tcp" | "udp" | "all">("tcp")
+  const [hiddenCarriers, setHiddenCarriers] = useState<ProbeCarrier[]>([])
   // Probes switched off. Hiding a slow one is what makes the fast ones readable,
   // as the axis rescales to what remains.
   const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
@@ -471,7 +479,8 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
           // absence of a badge denotes no loss.
           const loss = data?.loss?.[id] ?? 0
           const name = data?.probes?.[id] ?? `探测 ${id}`
-          return { id, name, proto: probeProtocol(name), points, loss }
+          const meta = parseProbeMeta(name)
+          return { id, name, proto: meta.protocol, carrier: meta.carrier, region: meta.region, points, loss }
         })
         .filter((s) => s.points.length > 0),
     [data],
@@ -493,14 +502,57 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
       ? "tcp"
       : pingProto
     : "all"
-  const visiblePingSeries = useMemo(
-    () => {
-      const filtered = effectiveProto === "all" ? pingSeries : pingSeries.filter((s) => s.proto === effectiveProto)
-      if (!hasProtoToggle || effectiveProto === "all") return filtered
-      return filtered.map((s) => ({ ...s, name: stripProbeProtocol(s.name) }))
-    },
-    [pingSeries, effectiveProto, hasProtoToggle],
+  const protoPingSeries = useMemo(
+    () => (effectiveProto === "all" ? pingSeries : pingSeries.filter((s) => s.proto === effectiveProto)),
+    [pingSeries, effectiveProto],
   )
+  const presentCarriers = useMemo(() => {
+    const order: ProbeCarrier[] = ["电信", "联通", "移动"]
+    return order.filter((c) => protoPingSeries.some((s) => s.carrier === c))
+  }, [protoPingSeries])
+  const hasCarrierToggle = presentCarriers.length > 1
+  const visiblePingSeries = useMemo(() => {
+    const filtered = hasCarrierToggle
+      ? protoPingSeries.filter((s) => s.carrier === "other" || !hiddenCarriers.includes(s.carrier))
+      : protoPingSeries
+    const regionCounts = new Map<string, number>()
+    for (const s of filtered) {
+      if (s.region) regionCounts.set(s.region, (regionCounts.get(s.region) ?? 0) + 1)
+    }
+    return filtered.map((s) => {
+      const chipLabel = s.region
+        ? (regionCounts.get(s.region) ?? 0) > 1 && s.carrier !== "other"
+          ? `${s.region} ${s.carrier}`
+          : s.region
+        : hasProtoToggle && effectiveProto !== "all"
+          ? stripProbeProtocol(s.name)
+          : s.name
+      return { ...s, chipLabel }
+    })
+  }, [protoPingSeries, hasCarrierToggle, hiddenCarriers, hasProtoToggle, effectiveProto])
+  const rankedProbes = useMemo(() => {
+    const regionProtoCounts = new Map<string, number>()
+    for (const s of visiblePingSeries) {
+      const k = `${s.region}:${s.proto}`
+      regionProtoCounts.set(k, (regionProtoCounts.get(k) ?? 0) + 1)
+    }
+    return visiblePingSeries
+      .map((s) => {
+        const last = s.points[s.points.length - 1]
+        const latest: number | null | undefined = last ? last.latency : undefined
+        const dup = (regionProtoCounts.get(`${s.region}:${s.proto}`) ?? 0) > 1
+        const regionLabel = s.region
+          ? dup && s.carrier !== "other"
+            ? `${s.region} · ${s.carrier}`
+            : s.region
+          : s.carrier !== "other"
+            ? s.carrier
+            : stripProbeProtocol(s.name)
+        const protoLabel = s.proto === "tcp" ? "TCP" : s.proto === "udp" ? "UDP" : "—"
+        return { id: s.id, name: s.name, regionLabel, protoLabel, latest }
+      })
+      .sort((a, b) => compareLatencyAsc(a.latest, b.latest) || a.id - b.id)
+  }, [visiblePingSeries])
   const probeOrder = useMemo(() => visiblePingSeries.map((s) => s.id), [visiblePingSeries])
 
   // The hub answers in seconds; the time axis requires milliseconds. CPU and
@@ -942,29 +994,44 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
               ))}
             </div>
           )}
+          {tab === "latency" && hasCarrierToggle && (
+            <div role="group" aria-label="运营商" className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 sm:h-7">
+              {presentCarriers.map((carrier) => {
+                const on = !hiddenCarriers.includes(carrier)
+                return (
+                  <button
+                    key={carrier}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setHiddenCarriers((prev) =>
+                        prev.includes(carrier) ? prev.filter((c) => c !== carrier) : [...prev, carrier],
+                      )
+                    }
+                    className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:h-6 ${RING} ${
+                      on
+                        ? "bg-card text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {carrier}
+                  </button>
+                )
+              })}
+            </div>
+          )}
           {tab === "latency" && (
-            // A switch rather than the browser's own checkbox, which drew in the
-            // system's colours at 13 px, too small to tap on a phone.
-            <button
-              type="button"
-              role="switch"
-              aria-checked={smooth}
-              onClick={() => setSmooth((s) => !s)}
+            <label
               data-tip="滤掉偶发的单点尖峰"
-              className={`inline-flex min-h-9 items-center gap-2 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground sm:min-h-6 ${RING}`}
+              className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground sm:min-h-7 ${RING}`}
             >
-              <span
-                aria-hidden
-                className={`relative h-4 w-7 rounded-full transition-colors ${smooth ? "bg-primary" : "bg-muted ring-1 ring-border ring-inset"}`}
-              >
-                <span
-                  className={`absolute top-0.5 left-0.5 size-3 rounded-full shadow-sm transition-transform ${
-                    smooth ? "translate-x-3 bg-primary-foreground" : "bg-muted-foreground/70"
-                  }`}
-                />
-              </span>
-              削峰
-            </button>
+              <input
+                type="checkbox"
+                checked={smooth}
+                onChange={(e) => setSmooth(e.target.checked)}
+              />
+              <span>削峰</span>
+            </label>
           )}
           {/* The latency chart's zoom, when there is one: its span and the
               button that resets it, here rather than over the plot. */}
@@ -1046,6 +1113,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
                             key={s.id}
                             type="button"
                             aria-pressed={shown}
+                            data-tip={s.name}
                             onClick={() =>
                               setHiddenProbes((h) => (shown ? [...h, s.id] : h.filter((id) => id !== s.id)))
                             }
@@ -1055,7 +1123,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
                           >
                             {/* The swatch carries the same colour and dash as the line. */}
                             <Swatch color={style(s.id).stroke} dash={denseProbes ? undefined : style(s.id).dash} />
-                            {s.name}
+                            {s.chipLabel}
                             {/* The line is only what answered, so a probe dropping
                                 half its packets draws like a healthy one. */}
                             {s.loss > 0 && (
@@ -1066,6 +1134,46 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
                           </button>
                         )
                       })}
+                    </div>
+                  )}
+
+                  {rankedProbes.length > 0 && (
+                    <div className="space-y-2 border-t border-dashed pt-3">
+                      <h3 className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">
+                        ms 排序
+                      </h3>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {rankedProbes.map((item, idx) => {
+                          const tone =
+                            item.latest === undefined
+                              ? "text-muted-foreground"
+                              : item.latest === null || item.latest >= SLOW_MS
+                                ? "text-hot"
+                                : item.latest >= MID_MS
+                                  ? "text-warn"
+                                  : "[color:color-mix(in_srgb,var(--online)_80%,var(--foreground))]"
+                          const valueLabel =
+                            item.latest === undefined
+                              ? "—"
+                              : item.latest === null
+                                ? "超时"
+                                : item.latest < 1
+                                  ? "<1 ms"
+                                  : `${Math.round(item.latest)} ms`
+                          return (
+                            <div
+                              key={item.id}
+                              data-tip={item.name}
+                              className="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)_2.5rem_4.25rem] items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs"
+                            >
+                              <span className="tnum text-muted-foreground">{idx + 1}</span>
+                              <span className="truncate font-medium">{item.regionLabel}</span>
+                              <span className="text-center text-[11px] text-muted-foreground">{item.protoLabel}</span>
+                              <span className={`tnum text-right whitespace-nowrap ${tone}`}>{valueLabel}</span>
+                            </div>
+                          )
+                        })}
+                      </div>
                     </div>
                   )}
                 </div>

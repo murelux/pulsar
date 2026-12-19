@@ -18,7 +18,6 @@ assert.equal(SITE_CONFIG.theme_config.scene, "wraith")
 assert.equal(SITE_CONFIG.theme_config.pond_feed, true)
 assert.equal(SITE_CONFIG.theme_config.pond_fish, "auto")
 assert.equal(SITE_CONFIG.theme_config.bamboo_density, "medium")
-assert.equal(SITE_CONFIG.theme_config.inscription, "")
 
 // install.sh templating must replace only DEFAULT_ORIGIN and never turn the unset-origin guard into a self-match
 for (const rel of ["../public/install.sh", "../agent/install.sh"]) {

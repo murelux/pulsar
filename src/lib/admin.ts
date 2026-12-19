@@ -94,6 +94,30 @@ export type AdminNode = {
   hostname: string
 }
 
+export type ProbeRegionConfig = {
+  region: string
+  ct_tcp: string
+  ct_udp: string
+  cu_tcp: string
+  cu_udp: string
+  cm_tcp: string
+  cm_udp: string
+}
+
+export type ProbeTargetConfig = {
+  id: number
+  name: string
+  type: "tcp" | "udp-dns"
+  target: string
+}
+
+export type ProbeConfig = {
+  interval_seconds: number
+  timeout_ms: number
+  regions: ProbeRegionConfig[]
+  probes: ProbeTargetConfig[]
+}
+
 export type AdminSettings = {
   site_name: string
   public_page: boolean
@@ -109,15 +133,14 @@ export type AdminSettings = {
     primary_currency: "CNY" | "USD"
     live_rates: boolean
     show_ping: boolean
-    ping_probes: string
     ping_hours: "1" | "6" | "24"
     pond: boolean
     scene: "wraith" | "pond" | "bamboo" | "plum" | "pine"
     pond_feed: boolean
     pond_fish: "auto" | "few" | "many"
     bamboo_density: "sparse" | "medium" | "lush"
-    inscription: string
   }
+  probe_config: ProbeConfig
   vpc_bindings: string[]
 }
 

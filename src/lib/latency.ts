@@ -73,12 +73,38 @@ export function recent<T extends { ts: number }>(last: T | undefined, end: numbe
 }
 
 export type ProbeProtocol = "tcp" | "udp" | "other"
+export type ProbeCarrier = "电信" | "联通" | "移动" | "other"
+
+export type ProbeMeta = {
+  region: string
+  carrier: ProbeCarrier
+  protocol: ProbeProtocol
+}
 
 /** Infers transport protocol from a probe's display name (e.g. "电信 TCP", "联通 UDP"). */
 export function probeProtocol(name: string): ProbeProtocol {
   if (/udp/i.test(name)) return "udp"
   if (/tcp/i.test(name)) return "tcp"
   return "other"
+}
+
+/** Parses carrier, protocol, and region from structured ("北京 电信 TCP") or legacy ("电信 TCP") probe names. */
+export function parseProbeMeta(name: string): ProbeMeta {
+  const protocol = probeProtocol(name)
+  let carrier: ProbeCarrier = "other"
+  if (/电信|telecom|\bct\b|chinanet/i.test(name)) carrier = "电信"
+  else if (/联通|unicom|\bcu\b/i.test(name)) carrier = "联通"
+  else if (/移动|mobile|\bcm\b|cmcc/i.test(name)) carrier = "移动"
+
+  const region = name
+    .replace(/\s*[-_·/]?\s*\b(?:tcp|udp)\b\s*[-_·/]?\s*/gi, " ")
+    .replace(/(?:tcp|udp)/gi, "")
+    .replace(/(?:电信|联通|移动|telecom|unicom|mobile|chinanet|cmcc|\bct\b|\bcu\b|\bcm\b)/gi, " ")
+    .replace(/[-_·/]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+
+  return { region, carrier, protocol }
 }
 
 /** Strips redundant TCP/UDP labels from a probe name when a protocol toggle is active. */
@@ -91,4 +117,24 @@ export function stripProbeProtocol(name: string): string {
     .replace(/\s{2,}/g, " ")
     .trim()
   return cleaned || name
+}
+
+/** Formats a probe name for the homepage summary as "<region> <PROTO>" when a region is present. */
+export function formatCardProbeLabel(name: string): string {
+  const meta = parseProbeMeta(name)
+  const proto = meta.protocol === "tcp" ? "TCP" : meta.protocol === "udp" ? "UDP" : ""
+  if (meta.region) {
+    return proto ? `${meta.region} ${proto}` : meta.region
+  }
+  return name
+}
+
+/** Sorts latency ascending (lowest ms first), placing timeouts before missing samples. */
+export function compareLatencyAsc(a: number | null | undefined, b: number | null | undefined): number {
+  const rank = (v: number | null | undefined) => (typeof v === "number" ? 0 : v === null ? 1 : 2)
+  const ra = rank(a)
+  const rb = rank(b)
+  if (ra !== rb) return ra - rb
+  if (ra === 0) return (a as number) - (b as number)
+  return 0
 }

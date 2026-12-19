@@ -23,9 +23,9 @@
     {
       "key": "show_globe",
       "type": "boolean",
-      "label": "显示地球仪",
+      "label": "显示地区筛选",
       "default": true,
-      "help": "页首的点阵地球仪和地区标签，点击可按地区筛选节点"
+      "help": "页首的地区标签，点击可按地区筛选节点"
     },
     {
       "key": "show_toolbar",
@@ -114,13 +114,6 @@
       "label": "显示三网延迟",
       "default": true,
       "help": "节点卡片底部和详情页显示各探测点的延迟：当前值、最近一段时间的色块（绿 <100 ms、黄 100–250 ms、红 ≥250 ms 或超时）和丢包率。需要在 hub 里配置延迟探测"
-    },
-    {
-      "key": "ping_probes",
-      "type": "string",
-      "label": "显示的探测点",
-      "default": "",
-      "help": "按名称填写，用逗号分隔，例如：电信,联通,移动。留空则自动选电信、联通、移动，没有时取前三个"
     },
     {
       "key": "ping_hours",
@@ -231,13 +224,6 @@
           "label": "繁茂"
         }
       ]
-    },
-    {
-      "key": "inscription",
-      "type": "string",
-      "label": "画卷题跋",
-      "default": "",
-      "help": "墨竹场景右侧竖排题跋文字，留空不显示"
     }
   ]
 }

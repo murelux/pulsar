@@ -130,7 +130,7 @@ func TestPushReport(t *testing.T) {
 	defer ts.Close()
 
 	c := newCollector(t.TempDir(), t.TempDir(), ProbeConfigFile{})
-	if err := sendReport(context.Background(), ts.Client(), ts.URL, "secret-node-token", c.snapshot()); err != nil {
+	if _, err := sendReport(context.Background(), ts.Client(), ts.URL, "secret-node-token", "", c.snapshot()); err != nil {
 		t.Fatalf("sendReport failed: %v", err)
 	}
 	if gotAuth != "Bearer secret-node-token" {

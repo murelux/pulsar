@@ -1,5 +1,5 @@
 import { ChoiceMenu, type MenuIcon } from "@/components/ChoiceMenu"
-import { preloadInkMap, preloadPineStatus } from "@/components/Hero"
+import { preloadPineStatus } from "@/components/Hero"
 import {
   AutoIcon,
   BambooIcon,
@@ -87,7 +87,6 @@ export function SceneMenu({
         preloadRealm()
         preloadPond()
         preloadBamboo()
-        preloadInkMap()
         preloadPineStatus()
       }}
       buttonClassName={ICON_BUTTON}

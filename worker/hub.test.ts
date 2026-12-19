@@ -3,12 +3,16 @@ import assert from "node:assert/strict"
 import {
   bucketMetrics,
   bucketPings,
+  compileProbeTargets,
   computeDaysUntil,
   computeMonthUsed,
   constantTimeEqual,
   discoverVpcBindings,
   formatMonthStart,
+  isValidHostPort,
+  probesVersion,
   sanitizeNodePatch,
+  sanitizeProbeConfig,
   sanitizeSettingsPatch,
   serializeNode,
   sha256Hex,
@@ -145,6 +149,58 @@ assert.deepEqual(sPatch, {
   history_days: 30,
   theme_config: { scene: "bamboo", pond_fish: "many" },
 })
+
+// Unified multi-region probe config compilation, validation & version hash
+assert.equal(isValidHostPort("bj-ct-v4.ip.zstaticcdn.com:80"), true)
+assert.equal(isValidHostPort("[::1]:53"), true)
+assert.equal(isValidHostPort("bad-host-no-port"), false)
+assert.equal(isValidHostPort("example.com:99999"), false)
+const compiled = compileProbeTargets([
+  {
+    region: "北京",
+    ct_tcp: "bj-ct.example.com:80",
+    ct_udp: "",
+    cu_tcp: "invalid",
+    cu_udp: "1.2.3.4:53",
+    cm_tcp: "",
+    cm_udp: "",
+  },
+  {
+    region: "深圳",
+    ct_tcp: "sz-ct.example.com:443",
+    ct_udp: "",
+    cu_tcp: "",
+    cu_udp: "",
+    cm_tcp: "",
+    cm_udp: "",
+  },
+])
+assert.deepEqual(compiled, [
+  { id: 1, name: "北京 电信 TCP", type: "tcp", target: "bj-ct.example.com:80" },
+  { id: 2, name: "北京 联通 UDP", type: "udp-dns", target: "1.2.3.4:53" },
+  { id: 3, name: "深圳 电信 TCP", type: "tcp", target: "sz-ct.example.com:443" },
+])
+const sanitizedProbes = sanitizeProbeConfig({
+  interval_seconds: 1, // clamped to 5
+  timeout_ms: 50_000, // clamped to 10000
+  regions: [
+    {
+      region: "上海",
+      ct_tcp: "sh-ct.example.com:80",
+      ct_udp: "bad",
+      cu_tcp: "",
+      cu_udp: "",
+      cm_tcp: "",
+      cm_udp: "",
+    },
+  ],
+})
+assert.ok(sanitizedProbes)
+assert.equal(sanitizedProbes.interval_seconds, 5)
+assert.equal(sanitizedProbes.timeout_ms, 10_000)
+assert.equal(sanitizedProbes.probes.length, 1)
+assert.equal(sanitizedProbes.probes[0].name, "上海 电信 TCP")
+assert.equal(probesVersion(sanitizedProbes).length, 8)
 const h1 = await sha256Hex("token-abc")
 const h2 = await sha256Hex("token-abc")
 const h3 = await sha256Hex("token-xyz")

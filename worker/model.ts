@@ -56,14 +56,36 @@ export type ThemeConfig = {
   primary_currency: "CNY" | "USD"
   live_rates: boolean
   show_ping: boolean
-  ping_probes: string
   ping_hours: "1" | "6" | "24"
   pond: boolean
   scene: "wraith" | "pond" | "bamboo" | "plum" | "pine"
   pond_feed: boolean
   pond_fish: "auto" | "few" | "many"
   bamboo_density: "sparse" | "medium" | "lush"
-  inscription: string
+}
+
+export type ProbeRegionConfig = {
+  region: string
+  ct_tcp: string
+  ct_udp: string
+  cu_tcp: string
+  cu_udp: string
+  cm_tcp: string
+  cm_udp: string
+}
+
+export type ProbeTargetConfig = {
+  id: number
+  name: string
+  type: "tcp" | "udp-dns"
+  target: string
+}
+
+export type ProbeConfig = {
+  interval_seconds: number
+  timeout_ms: number
+  regions: ProbeRegionConfig[]
+  probes: ProbeTargetConfig[]
 }
 
 export type SiteSettings = {
@@ -71,6 +93,86 @@ export type SiteSettings = {
   public_page: boolean
   history_days: number
   theme_config: ThemeConfig
+  probe_config: ProbeConfig
+}
+
+const MAX_PROBE_TARGETS = 16
+const MAX_PROBE_REGIONS = 8
+
+const PROBE_SLOTS: readonly {
+  key: keyof Omit<ProbeRegionConfig, "region">
+  carrier: "电信" | "联通" | "移动"
+  type: "tcp" | "udp-dns"
+  proto: "TCP" | "UDP"
+}[] = [
+  { key: "ct_tcp", carrier: "电信", type: "tcp", proto: "TCP" },
+  { key: "ct_udp", carrier: "电信", type: "udp-dns", proto: "UDP" },
+  { key: "cu_tcp", carrier: "联通", type: "tcp", proto: "TCP" },
+  { key: "cu_udp", carrier: "联通", type: "udp-dns", proto: "UDP" },
+  { key: "cm_tcp", carrier: "移动", type: "tcp", proto: "TCP" },
+  { key: "cm_udp", carrier: "移动", type: "udp-dns", proto: "UDP" },
+]
+
+export function isValidHostPort(raw: string): boolean {
+  const s = raw.trim()
+  if (!s || s.length > 128) return false
+  const m = s.match(/^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):(\d{1,5})$/)
+  if (!m) return false
+  const port = Number(m[2])
+  return Number.isInteger(port) && port >= 1 && port <= 65535
+}
+
+export function compileProbeTargets(regions: ProbeRegionConfig[]): ProbeTargetConfig[] {
+  const out: ProbeTargetConfig[] = []
+  let id = 1
+  for (const r of regions) {
+    const region = r.region.trim().slice(0, 16)
+    for (const slot of PROBE_SLOTS) {
+      if (out.length >= MAX_PROBE_TARGETS) return out
+      const target = r[slot.key].trim()
+      if (!target || !isValidHostPort(target)) continue
+      out.push({
+        id: id++,
+        name: `${region ? `${region} ` : ""}${slot.carrier} ${slot.proto}`,
+        type: slot.type,
+        target,
+      })
+    }
+  }
+  return out
+}
+
+export function probesVersion(cfg: Pick<ProbeConfig, "interval_seconds" | "timeout_ms" | "probes">): string {
+  const payload = JSON.stringify({
+    interval_seconds: cfg.interval_seconds,
+    timeout_ms: cfg.timeout_ms,
+    probes: cfg.probes,
+  })
+  let h = 2166136261
+  for (let i = 0; i < payload.length; i++) {
+    h ^= payload.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(16).padStart(8, "0")
+}
+
+export const DEFAULT_PROBE_REGIONS: ProbeRegionConfig[] = [
+  {
+    region: "北京",
+    ct_tcp: "bj-ct-v4.ip.zstaticcdn.com:80",
+    ct_udp: "114.114.114.114:53",
+    cu_tcp: "bj-cu-v4.ip.zstaticcdn.com:80",
+    cu_udp: "123.123.123.123:53",
+    cm_tcp: "bj-cm-v4.ip.zstaticcdn.com:80",
+    cm_udp: "211.136.192.6:53",
+  },
+]
+
+export const DEFAULT_PROBE_CONFIG: ProbeConfig = {
+  interval_seconds: 30,
+  timeout_ms: 2500,
+  regions: DEFAULT_PROBE_REGIONS,
+  probes: compileProbeTargets(DEFAULT_PROBE_REGIONS),
 }
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {
@@ -84,14 +186,12 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   primary_currency: "CNY",
   live_rates: true,
   show_ping: true,
-  ping_probes: "电信 TCP,联通 TCP,移动 TCP",
   ping_hours: "1",
   pond: true,
   scene: "wraith",
   pond_feed: true,
   pond_fish: "auto",
   bamboo_density: "medium",
-  inscription: "",
 }
 
 export const DEFAULT_SETTINGS: SiteSettings = {
@@ -99,6 +199,7 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   public_page: true,
   history_days: 30,
   theme_config: DEFAULT_THEME_CONFIG,
+  probe_config: DEFAULT_PROBE_CONFIG,
 }
 
 export type MetricRow = {
@@ -476,6 +577,46 @@ export type SettingsPatch = {
   site_name?: string
   history_days?: number
   theme_config?: Partial<ThemeConfig>
+  probe_config?: ProbeConfig
+}
+
+export function sanitizeProbeConfig(input: unknown): ProbeConfig | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined
+  const raw = input as Record<string, unknown>
+  const interval =
+    typeof raw.interval_seconds === "number" && Number.isFinite(raw.interval_seconds)
+      ? Math.min(300, Math.max(5, Math.floor(raw.interval_seconds)))
+      : 30
+  const timeout =
+    typeof raw.timeout_ms === "number" && Number.isFinite(raw.timeout_ms)
+      ? Math.min(10_000, Math.max(200, Math.floor(raw.timeout_ms)))
+      : 2500
+  if (!Array.isArray(raw.regions)) return undefined
+  const regions: ProbeRegionConfig[] = []
+  for (const item of raw.regions.slice(0, MAX_PROBE_REGIONS)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const r = item as Record<string, unknown>
+    const cleanSlot = (v: unknown) => {
+      if (typeof v !== "string") return ""
+      const t = v.trim()
+      return isValidHostPort(t) ? t : ""
+    }
+    regions.push({
+      region: typeof r.region === "string" ? r.region.trim().slice(0, 16) : "",
+      ct_tcp: cleanSlot(r.ct_tcp),
+      ct_udp: cleanSlot(r.ct_udp),
+      cu_tcp: cleanSlot(r.cu_tcp),
+      cu_udp: cleanSlot(r.cu_udp),
+      cm_tcp: cleanSlot(r.cm_tcp),
+      cm_udp: cleanSlot(r.cm_udp),
+    })
+  }
+  return {
+    interval_seconds: interval,
+    timeout_ms: timeout,
+    regions,
+    probes: compileProbeTargets(regions),
+  }
 }
 
 export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsPatch {
@@ -486,6 +627,8 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
   if (typeof input.history_days === "number" && Number.isInteger(input.history_days)) {
     out.history_days = Math.min(30, Math.max(1, input.history_days))
   }
+  const probeCfg = sanitizeProbeConfig(input.probe_config)
+  if (probeCfg) out.probe_config = probeCfg
   const rawTheme = input.theme_config
   if (rawTheme && typeof rawTheme === "object" && !Array.isArray(rawTheme)) {
     const t = rawTheme as Record<string, unknown>
@@ -500,7 +643,6 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
     if (t.primary_currency === "CNY" || t.primary_currency === "USD") theme.primary_currency = t.primary_currency
     if (typeof t.live_rates === "boolean") theme.live_rates = t.live_rates
     if (typeof t.show_ping === "boolean") theme.show_ping = t.show_ping
-    if (typeof t.ping_probes === "string") theme.ping_probes = t.ping_probes.slice(0, 200)
     if (t.ping_hours === "1" || t.ping_hours === "6" || t.ping_hours === "24") theme.ping_hours = t.ping_hours
     if (typeof t.pond === "boolean") theme.pond = t.pond
     if (t.scene === "wraith" || t.scene === "pond" || t.scene === "bamboo" || t.scene === "plum" || t.scene === "pine") {
@@ -511,7 +653,6 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
     if (t.bamboo_density === "sparse" || t.bamboo_density === "medium" || t.bamboo_density === "lush") {
       theme.bamboo_density = t.bamboo_density
     }
-    if (typeof t.inscription === "string") theme.inscription = t.inscription.slice(0, 40)
     if (Object.keys(theme).length > 0) out.theme_config = theme
   }
   return out

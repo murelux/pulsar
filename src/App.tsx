@@ -42,8 +42,7 @@ const HAS_SITE_ICON =
 const SCENE_IDS: readonly SceneId[] = ["wraith", "pond", "bamboo", "plum", "pine"]
 const isSceneId = (value: string | null | undefined): value is SceneId => !!value && SCENE_IDS.includes(value as SceneId)
 const familyOf = (scene: SceneId): PaletteFamily => (scene === "pond" ? "pond" : scene === "wraith" ? "wraith" : "ink")
-const heroVariantOf = (scene: SceneId): HeroVariant =>
-  scene === "bamboo" ? "scroll" : scene === "plum" ? "map" : scene === "pine" ? "pine" : "globe"
+const heroVariantOf = (scene: SceneId): HeroVariant => (scene === "pine" ? "pine" : "plain")
 
 const SCENE_ICONS: Record<SceneId, string> = {
   wraith: INITIAL_ICON,
@@ -345,8 +344,8 @@ export default function App() {
   const [config, setConfig] = useState<Config | null>(cachedConfig)
   const settings = config ?? DEFAULTS
   const ping = useMemo(
-    () => ({ show: settings.show_ping, probes: settings.ping_probes, hours: Number(settings.ping_hours) || 1 }),
-    [settings.show_ping, settings.ping_probes, settings.ping_hours],
+    () => ({ show: settings.show_ping, probes: "", hours: Number(settings.ping_hours) || 1 }),
+    [settings.show_ping, settings.ping_hours],
   )
   const [savedScene, setSavedScene] = useState<SceneId | null>(() => {
     const s = stored("inkpond:scene")
@@ -358,7 +357,7 @@ export default function App() {
   const sceneChoice: SceneChoice = sceneOn ? lastScene : "off"
   const activeScene: SceneChoice = config?.pond !== false && sceneOn ? lastScene : "off"
   const family = familyOf(lastScene)
-  const heroVariant: HeroVariant = activeScene === "off" ? "globe" : heroVariantOf(activeScene)
+  const heroVariant: HeroVariant = activeScene === "off" ? "plain" : heroVariantOf(activeScene)
 
   useEffect(() => {
     applyFamily(family)
@@ -585,7 +584,6 @@ export default function App() {
             summary={settings.show_summary}
             globe={settings.show_globe}
             variant={heroVariant}
-            inscription={settings.inscription}
             cost={settings.show_price && settings.show_cost && sorted.some((n) => n.price > 0)}
             rates={rates}
             primary={primary}

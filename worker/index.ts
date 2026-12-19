@@ -166,7 +166,8 @@ export default {
       const body = await readJsonBody(request)
       const snap = parseAgentSnapshot(body)
       if (!snap) return plain(400, "Invalid metrics payload")
-      const res = await hub.handleReport(m[1], snap)
+      const clientProbesVersion = (request.headers.get("x-probes-version") ?? "").trim().slice(0, 32)
+      const res = await hub.handleReport(m[1], snap, clientProbesVersion)
       if (!res.ok) {
         if (res.status === 429) {
           return new Response("Too Many Requests", {
@@ -181,7 +182,11 @@ export default {
         }
         return plain(res.status, res.status === 400 ? "Invalid snapshot timestamp" : "Unauthorized node token")
       }
-      return json({ ok: true })
+      return json({
+        ok: true,
+        ...(res.probes_version ? { probes_version: res.probes_version } : {}),
+        ...(res.probes_config ? { probes_config: res.probes_config } : {}),
+      })
     }
 
     // Protected admin API routes (Cloudflare Access JWT auth + same-origin check).
