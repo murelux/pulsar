@@ -44,7 +44,7 @@ apt-ftparchive \
   release "dists/${SUITE}" > "dists/${SUITE}/Release"
 
 if [ -n "${APT_GPG_KEY_ID:-}" ]; then
-  gpg --batch --yes --export "$APT_GPG_KEY_ID" > "${REPO_DIR}/pulsar-archive-keyring.gpg"
+  gpg --batch --yes --export "$APT_GPG_KEY_ID" > "pulsar-archive-keyring.gpg"
   gpg --batch --yes --pinentry-mode loopback \
     -u "$APT_GPG_KEY_ID" \
     --clearsign -o "dists/${SUITE}/InRelease" "dists/${SUITE}/Release"
@@ -56,7 +56,7 @@ elif [ "${ALLOW_UNSIGNED:-0}" != "1" ]; then
   exit 1
 fi
 
-cat > "${REPO_DIR}/index.html" <<EOF
+cat > "index.html" <<EOF
 <!doctype html>
 <html lang="zh-CN">
 <head>
