@@ -31,10 +31,19 @@ const LIVE_CACHE_MS = 900
 const LIVE_ALARM_MS = 1_000
 const LIVE_BACKOFF_ALARM_MS = 5_000
 const HISTORY_INTERVAL_SEC = 60
+const NODE_PERSIST_INTERVAL_SEC = 600
+const PRUNE_INTERVAL_SEC = 6 * 3600
+const WRITE_QUOTA_BACKOFF_SEC = 300
 const MIN_REPORT_INTERVAL_MS = 800
 const MAX_WS_CONNECTIONS = 100
 const MAX_TS_PAST_SEC = 300
 const MAX_TS_FUTURE_SEC = 60
+const REQUIRED_TABLES = ["settings", "nodes", "metrics_minute", "ping_minute", "metrics_hour"] as const
+
+function isQuotaWriteError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err)
+  return /rows written|free tier|quota|rate limit/i.test(msg)
+}
 
 function isFetcherLike(val: unknown): val is FetcherLike {
   return !!val && typeof val === "object" && typeof (val as FetcherLike).fetch === "function"
@@ -82,9 +91,13 @@ export class PulsarHub extends DurableObject<Env> {
   private pulling: Promise<void> | null = null
   private liveNodes = new Map<number, NodeRecord>()
   private lastHistorySec = new Map<number, number>()
+  private lastNodePersistSec = new Map<number, number>()
+  private lastPingWritten = new Map<string, string>()
   private lastReportMs = new Map<number, number>()
   private lastProviderSyncSec = new Map<number, number>()
   private syncingProviders = new Set<number>()
+  private lastPruneSec = 0
+  private writeBackoffUntilSec = 0
   private lastPullFailedAll = false
   private settingsCache: SiteSettings | null = null
 
@@ -92,64 +105,74 @@ export class PulsarHub extends DurableObject<Env> {
     super(ctx, env)
     ctx.blockConcurrencyWhile(async () => {
       const sql = this.ctx.storage.sql
-      sql.exec(`
-        CREATE TABLE IF NOT EXISTS settings (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          data TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS nodes (
-          id INTEGER PRIMARY KEY,
-          slug TEXT NOT NULL UNIQUE,
-          data TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS metrics_minute (
-          node_id INTEGER NOT NULL,
-          ts INTEGER NOT NULL,
-          cpu REAL NOT NULL,
-          cpu_max REAL NOT NULL,
-          mem_used REAL NOT NULL,
-          swap_used REAL NOT NULL,
-          disk_used REAL NOT NULL,
-          net_rx REAL NOT NULL,
-          net_rx_max REAL NOT NULL,
-          net_tx REAL NOT NULL,
-          net_tx_max REAL NOT NULL,
-          tcp INTEGER NOT NULL,
-          udp INTEGER NOT NULL,
-          procs INTEGER NOT NULL,
-          samples INTEGER NOT NULL DEFAULT 1,
-          PRIMARY KEY (node_id, ts)
-        );
-        CREATE TABLE IF NOT EXISTS ping_minute (
-          node_id INTEGER NOT NULL,
-          task_id INTEGER NOT NULL,
-          name TEXT NOT NULL,
-          ts INTEGER NOT NULL,
-          latency REAL,
-          ok INTEGER NOT NULL,
-          PRIMARY KEY (node_id, task_id, ts)
-        );
-        CREATE TABLE IF NOT EXISTS metrics_hour (
-          node_id INTEGER NOT NULL,
-          ts INTEGER NOT NULL,
-          cpu REAL NOT NULL,
-          cpu_max REAL NOT NULL,
-          mem_used REAL NOT NULL,
-          swap_used REAL NOT NULL,
-          disk_used REAL NOT NULL,
-          net_rx REAL NOT NULL,
-          net_rx_max REAL NOT NULL,
-          net_tx REAL NOT NULL,
-          net_tx_max REAL NOT NULL,
-          tcp INTEGER NOT NULL,
-          udp INTEGER NOT NULL,
-          procs INTEGER NOT NULL,
-          minutes INTEGER NOT NULL,
-          PRIMARY KEY (node_id, ts)
-        );
-      `)
-
-      sql.exec("DELETE FROM ping_minute WHERE lower(name) LIKE '%udp%'")
+      const existingTables = new Set(
+        sql
+          .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .toArray()
+          .map((r) => r.name),
+      )
+      const needsSchema = REQUIRED_TABLES.some((t) => !existingTables.has(t))
+      if (needsSchema) {
+        sql.exec(`
+          CREATE TABLE IF NOT EXISTS settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            data TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS nodes (
+            id INTEGER PRIMARY KEY,
+            slug TEXT NOT NULL UNIQUE,
+            data TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS metrics_minute (
+            node_id INTEGER NOT NULL,
+            ts INTEGER NOT NULL,
+            cpu REAL NOT NULL,
+            cpu_max REAL NOT NULL,
+            mem_used REAL NOT NULL,
+            swap_used REAL NOT NULL,
+            disk_used REAL NOT NULL,
+            net_rx REAL NOT NULL,
+            net_rx_max REAL NOT NULL,
+            net_tx REAL NOT NULL,
+            net_tx_max REAL NOT NULL,
+            tcp INTEGER NOT NULL,
+            udp INTEGER NOT NULL,
+            procs INTEGER NOT NULL,
+            samples INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (node_id, ts)
+          );
+          CREATE TABLE IF NOT EXISTS ping_minute (
+            node_id INTEGER NOT NULL,
+            task_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            ts INTEGER NOT NULL,
+            latency REAL,
+            ok INTEGER NOT NULL,
+            PRIMARY KEY (node_id, task_id, ts)
+          );
+          CREATE TABLE IF NOT EXISTS metrics_hour (
+            node_id INTEGER NOT NULL,
+            ts INTEGER NOT NULL,
+            cpu REAL NOT NULL,
+            cpu_max REAL NOT NULL,
+            mem_used REAL NOT NULL,
+            swap_used REAL NOT NULL,
+            disk_used REAL NOT NULL,
+            net_rx REAL NOT NULL,
+            net_rx_max REAL NOT NULL,
+            net_tx REAL NOT NULL,
+            net_tx_max REAL NOT NULL,
+            tcp INTEGER NOT NULL,
+            udp INTEGER NOT NULL,
+            procs INTEGER NOT NULL,
+            minutes INTEGER NOT NULL,
+            PRIMARY KEY (node_id, ts)
+          );
+          CREATE INDEX IF NOT EXISTS idx_metrics_minute_ts ON metrics_minute(ts);
+          CREATE INDEX IF NOT EXISTS idx_ping_minute_ts ON ping_minute(ts);
+          CREATE INDEX IF NOT EXISTS idx_metrics_hour_ts ON metrics_hour(ts);
+        `)
+      }
 
       const existingSettings = sql.exec<{ data: string }>("SELECT data FROM settings WHERE id = 1").toArray()[0]
       if (!existingSettings) {
@@ -160,7 +183,11 @@ export class PulsarHub extends DurableObject<Env> {
           theme_config: { ...DEFAULT_THEME_CONFIG, ...SITE_CONFIG.theme_config },
           probe_config: DEFAULT_PROBE_CONFIG,
         }
-        sql.exec("INSERT INTO settings (id, data) VALUES (1, ?)", JSON.stringify(seed))
+        try {
+          sql.exec("INSERT INTO settings (id, data) VALUES (1, ?)", JSON.stringify(seed))
+        } catch (err) {
+          if (!isQuotaWriteError(err)) throw err
+        }
         this.settingsCache = seed
       } else {
         this.settingsCache = this.mergeSettings(JSON.parse(existingSettings.data) as Partial<SiteSettings>)
@@ -170,7 +197,11 @@ export class PulsarHub extends DurableObject<Env> {
       if (existingNodes.length === 0 && NODES_CONFIG.length > 0) {
         for (const cfg of NODES_CONFIG) {
           const rec = makeSeedNode(cfg)
-          sql.exec("INSERT INTO nodes (id, slug, data) VALUES (?, ?, ?)", rec.id, rec.slug, JSON.stringify(rec))
+          try {
+            sql.exec("INSERT INTO nodes (id, slug, data) VALUES (?, ?, ?)", rec.id, rec.slug, JSON.stringify(rec))
+          } catch (err) {
+            if (!isQuotaWriteError(err)) throw err
+          }
           this.liveNodes.set(rec.id, rec)
         }
       } else {
@@ -241,13 +272,43 @@ export class PulsarHub extends DurableObject<Env> {
     )
   }
 
-  private writePings(nodeId: number, probes: AgentProbeSample[]) {
-    if (!probes.length) return
+  private trySaveNode(node: NodeRecord, nowSec: number): boolean {
+    this.liveNodes.set(node.id, node)
+    if (nowSec < this.writeBackoffUntilSec) return false
+    try {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO nodes (id, slug, data) VALUES (?, ?, ?)",
+        node.id,
+        node.slug,
+        JSON.stringify(node),
+      )
+      return true
+    } catch (err) {
+      this.handleWriteError("node_save", node.id, nowSec, err)
+      return false
+    }
+  }
+
+  private handleWriteError(op: string, nodeId: number, nowSec: number, err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (isQuotaWriteError(err)) {
+      this.writeBackoffUntilSec = nowSec + WRITE_QUOTA_BACKOFF_SEC
+    } else if (msg.includes("SQLITE_FULL")) {
+      this.prune(nowSec, true)
+    }
+    console.error(JSON.stringify({ message: "sqlite write failed", op, nodeId, error: msg }))
+  }
+
+  private writePings(nodeId: number, probes: AgentProbeSample[], nowSec: number) {
+    if (!probes.length || nowSec < this.writeBackoffUntilSec) return
     const sql = this.ctx.storage.sql
     try {
       for (const p of probes) {
         if (/udp/i.test(p.name) || /udp/i.test(p.type)) continue
-        const pTs = Math.floor(p.ts / 30) * 30
+        const pTs = Math.floor(p.ts / 60) * 60
+        const key = `${nodeId}:${p.id}`
+        const sig = `${pTs}:${p.latency ?? "null"}:${p.ok ? 1 : 0}:${p.name}`
+        if (this.lastPingWritten.get(key) === sig) continue
         sql.exec(
           `INSERT OR REPLACE INTO ping_minute (node_id, task_id, name, ts, latency, ok)
            VALUES (?, ?, ?, ?, ?, ?)`,
@@ -258,9 +319,10 @@ export class PulsarHub extends DurableObject<Env> {
           p.latency,
           p.ok ? 1 : 0,
         )
+        this.lastPingWritten.set(key, sig)
       }
-    } catch {
-      // Ignore transient ping write errors.
+    } catch (err) {
+      this.handleWriteError("ping", nodeId, nowSec, err)
     }
   }
 
@@ -270,6 +332,7 @@ export class PulsarHub extends DurableObject<Env> {
     metrics: NonNullable<NodeRecord["metrics"]>,
     probes: AgentProbeSample[],
   ) {
+    if (ts < this.writeBackoffUntilSec) return
     const sql = this.ctx.storage.sql
     const minTs = Math.floor(ts / 60) * 60
     const hourTs = Math.floor(ts / 3600) * 3600
@@ -306,20 +369,6 @@ export class PulsarHub extends DurableObject<Env> {
         metrics.udp,
         metrics.procs,
       )
-      for (const p of probes) {
-        if (/udp/i.test(p.name) || /udp/i.test(p.type)) continue
-        const pTs = Math.floor(p.ts / 30) * 30
-        sql.exec(
-          `INSERT OR REPLACE INTO ping_minute (node_id, task_id, name, ts, latency, ok)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          nodeId,
-          p.id,
-          p.name,
-          pTs,
-          p.latency,
-          p.ok ? 1 : 0,
-        )
-      }
       sql.exec(
         `INSERT INTO metrics_hour (node_id, ts, cpu, cpu_max, mem_used, swap_used, disk_used, net_rx, net_rx_max, net_tx, net_tx_max, tcp, udp, procs, minutes)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
@@ -353,21 +402,27 @@ export class PulsarHub extends DurableObject<Env> {
         metrics.procs,
       )
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (msg.includes("SQLITE_FULL")) {
-        this.prune(ts, true)
-      }
-      console.error(JSON.stringify({ message: "sqlite write failed", nodeId, error: msg }))
+      this.handleWriteError("history", nodeId, ts, err)
+      return
     }
+    this.writePings(nodeId, probes, ts)
   }
 
   private prune(nowSec: number, aggressive = false) {
+    if (!aggressive && (nowSec < this.writeBackoffUntilSec || nowSec - this.lastPruneSec < PRUNE_INTERVAL_SEC)) {
+      return
+    }
     const sql = this.ctx.storage.sql
     const minCut = nowSec - (aggressive ? 2 * 86_400 : MINUTE_RETENTION_SECONDS)
     const hourCut = nowSec - (aggressive ? 14 * 86_400 : HOUR_RETENTION_SECONDS)
-    sql.exec("DELETE FROM metrics_minute WHERE ts < ?", minCut)
-    sql.exec("DELETE FROM ping_minute WHERE ts < ?", minCut)
-    sql.exec("DELETE FROM metrics_hour WHERE ts < ?", hourCut)
+    try {
+      sql.exec("DELETE FROM metrics_minute WHERE ts < ?", minCut)
+      sql.exec("DELETE FROM ping_minute WHERE ts < ?", minCut)
+      sql.exec("DELETE FROM metrics_hour WHERE ts < ?", hourCut)
+      this.lastPruneSec = nowSec
+    } catch (err) {
+      this.handleWriteError("prune", 0, nowSec, err)
+    }
   }
 
   private broadcast() {
@@ -401,6 +456,14 @@ export class PulsarHub extends DurableObject<Env> {
       metrics.net_rx = prevMetrics.net_rx
       metrics.net_tx = prevMetrics.net_tx
     }
+    const metaChanged =
+      (Boolean(snap.version) && snap.version !== node.agent_version) ||
+      (Boolean(snap.os) && snap.os !== node.os) ||
+      (Boolean(snap.kernel) && snap.kernel !== node.kernel) ||
+      (Boolean(snap.hostname) && snap.hostname !== node.hostname) ||
+      (Boolean(snap.cpu_cores) && snap.cpu_cores !== node.cpu_cores) ||
+      (Boolean(snap.mem_total) && snap.mem_total !== node.mem_total) ||
+      (Boolean(snap.disk_total) && snap.disk_total !== node.disk_total)
     node.os = snap.os || node.os
     node.kernel = snap.kernel || node.kernel
     node.arch = snap.arch || node.arch
@@ -415,8 +478,13 @@ export class PulsarHub extends DurableObject<Env> {
     node.counters = next
     node.metrics = metrics
     this.liveNodes.set(node.id, node)
+    const lastNodeSave = this.lastNodePersistSec.get(node.id) ?? 0
+    if (metaChanged || (persistHistory && (lastNodeSave === 0 || snap.ts - lastNodeSave >= NODE_PERSIST_INTERVAL_SEC))) {
+      if (this.trySaveNode(node, snap.ts)) {
+        this.lastNodePersistSec.set(node.id, snap.ts)
+      }
+    }
     if (persistHistory) {
-      this.saveNode(node)
       this.writeHistory(node.id, snap.ts, metrics, snap.probes)
       this.lastHistorySec.set(node.id, snap.ts)
     }
@@ -465,7 +533,7 @@ export class PulsarHub extends DurableObject<Env> {
       this.prune(nowSec)
       this.lastHistorySec.set(matched.id, nowSec)
     } else if (snap.probes.length > 0) {
-      this.writePings(matched.id, snap.probes)
+      this.writePings(matched.id, snap.probes, nowSec)
     }
     this.broadcast()
     const cfg = this.loadSettings().probe_config ?? DEFAULT_PROBE_CONFIG
@@ -744,7 +812,7 @@ export class PulsarHub extends DurableObject<Env> {
         last_attempt_at: nowSec,
         error: "请填写 VEID 与 API Key",
       }
-      this.saveNode(node)
+      this.trySaveNode(node, nowSec)
       return serializeNode(node, true)
     }
     const memLastAttempt = this.lastProviderSyncSec.get(nodeId) ?? 0
@@ -771,7 +839,7 @@ export class PulsarHub extends DurableObject<Env> {
     }
     if (res.ok) {
       latest.provider_traffic = { ...res.traffic, last_attempt_at: nowSec }
-      this.saveNode(latest)
+      this.trySaveNode(latest, nowSec)
       this.broadcast()
     } else {
       latest.provider_traffic = {
@@ -783,7 +851,7 @@ export class PulsarHub extends DurableObject<Env> {
         last_attempt_at: nowSec,
         error: res.error,
       }
-      this.saveNode(latest)
+      this.trySaveNode(latest, nowSec)
       console.error(JSON.stringify({ message: "provider sync failed", node: latest.slug, provider: latest.provider, error: res.error }))
     }
     return serializeNode(latest, true)
@@ -820,7 +888,12 @@ export class PulsarHub extends DurableObject<Env> {
     if (!this.liveNodes.has(nodeId)) return false
     this.liveNodes.delete(nodeId)
     this.lastHistorySec.delete(nodeId)
+    this.lastNodePersistSec.delete(nodeId)
+    this.lastReportMs.delete(nodeId)
     this.lastProviderSyncSec.delete(nodeId)
+    for (const k of this.lastPingWritten.keys()) {
+      if (k.startsWith(`${nodeId}:`)) this.lastPingWritten.delete(k)
+    }
     const sql = this.ctx.storage.sql
     sql.exec("DELETE FROM nodes WHERE id = ?", nodeId)
     sql.exec("DELETE FROM metrics_minute WHERE node_id = ?", nodeId)
