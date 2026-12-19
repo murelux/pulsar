@@ -1,82 +1,67 @@
 # Pulsar
 
-An all-in-one server monitor and public status page built on **Cloudflare Workers**, **Durable Objects (SQLite)**, and a **zero-dependency Go collector (`v1.2.2`)**. Combines five switchable ASCII and Chinese ink-wash themes with Cloudflare Access SSO administration, auto-saved centralized multi-region TCP latency probing, a GPG-signed Debian/Ubuntu APT repository, and optional BandwagonHost (KiwiVM) traffic sync.
+A server monitor and public status page built on **Cloudflare Workers**, **Durable Objects (SQLite)**, and a **zero-dependency Go collector (`v1.2.2`)**. It includes five switchable themes, Cloudflare Access admin, multi-region TCP latency probes, a signed Debian/Ubuntu APT repository, and optional KiwiVM traffic sync.
 
-> The frontend themes draw visual assets and base UI components from MIT-licensed upstream projects (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); the Worker backend, Durable Object storage, Go agent, and admin dashboard are independent implementations.
+> Frontend themes reuse MIT-licensed upstream assets (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). The Worker, storage, Go agent, and admin dashboard are implemented in this repository.
 
-**English** | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
-
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/murelux/pulsar)
-
----
-
-## Features
-
-- **Five switchable themes**: Ghost (default), Koi Pond (interactive click-to-feed), Bamboo Scroll, Plum Blossom, and Cliffside Pine (fleet resource rings, carrier weather, and top load list), plus a collapse option.
-- **Zero-config dual-mode collection**:
-  - **Push mode (default)**: Add a node in `/admin`, run one short command on the server, and paste the token at the hidden prompt to push over HTTPS (default **15s**). No inbound ports or Tunnel required.
-  - **VPC pull mode (optional)**: Add any `NODE_*` Workers VPC Service bindings to your private Wrangler config; the Worker discovers them automatically and pulls over Cloudflare Tunnel.
-- **Minimal high-accuracy Go collector (`v1.2.2`)**: Zero external dependencies and zero Python required. Supports **Docker-first** (`FROM scratch`, read-only rootfs, `cap-drop ALL`, 32 MB memory cap, non-root `65534:65534`), **hardened systemd fallback**, and a **signed Debian/Ubuntu APT repository**.
-  - TCP handshake probing only: resolves IPv4 outside the timer with a 5-minute cache, stops the timer before `close()`, takes the median of 3 samples, and caps concurrency at 4 workers.
-  - Delta-reports probe arrays only when a new round completes, reducing outbound traffic and Worker request overhead.
-- **Centralized auto-saved `/admin`**: Organized as **Global Config → Servers → Probe Regions**. Global settings and probe regions auto-save after 500 ms. Configure up to **24 regions / 48 TCP targets**, report interval (default **15s**), and probe interval (default **60s**); `v1.2.0+` agents hot-reload automatically without restarting or re-running scripts.
-- **Multi-currency & KiwiVM traffic sync**: Choose any `CNY / USD / GBP / EUR / JPY` pair for primary and comparison currencies (daily client-side rates from 3 public sources, toggleable off), plus optional BandwagonHost KiwiVM API sync with billing multipliers.
-- **Latency views**: Homepage cards display `<region> <PROTO>` latency strips sorted lowest-ms first; node detail pages offer single-select `电信 / 联通 / 移动` carrier tabs, region-only legend chips, a peak-smoothing checkbox, and a 5-column `ms` ranking grid.
+**English** | [简体中文](docs/简体中文.md) | [繁體中文](docs/繁體中文.md) | [日本語](docs/日本語.md) | [한국어](docs/한국어.md)
 
 ---
 
 ## Quick Deploy (Cloudflare Workers)
 
-`wrangler.jsonc` is sanitized with `keep_vars: true` and contains no personal domains, Tunnel IDs, or secrets.
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/murelux/pulsar)
 
-Click **Deploy to Cloudflare** above (repository must be public), or fork and connect to **Cloudflare Workers Builds**:
+Click the button to deploy. The repository must be public. You can also connect a fork to **Cloudflare Workers Builds**:
 
 | Setting | Value | Notes |
 | --- | --- | --- |
-| Build command | `bun run build` | Type-check and bundle frontend + Worker (requires Bun) |
-| Deploy command | `npx wrangler deploy` | Deploy to Cloudflare (`bunx wrangler deploy` also works locally) |
-| Root directory | `/` | Run from repository root |
+| Build command | `bun run build` | Build with Bun |
+| Deploy command | `npx wrangler deploy` | Deploy with Wrangler. Locally you can use `bunx wrangler deploy`. |
+| Root directory | `/` | Repository root |
 
-1. Attach your custom domain under `Settings -> Domains & Routes`.
-2. In **Cloudflare Zero Trust -> Access -> Applications**, create a self-hosted app protecting `/admin` and `/api/admin`, then add these variables under Worker `Settings -> Variables and Secrets`:
+**Bun** installs dependencies and runs the build. Workers Builds detects `bun.lock` and uses Bun automatically. **npx** runs the Wrangler version in this repository.
+
+`wrangler.jsonc` contains no personal domains or secrets. `keep_vars: true` keeps dashboard variables across deploys.
+
+1. Bind a custom domain under `Settings -> Domains & Routes`.
+2. Protect `/admin` and `/api/admin` with a Cloudflare Access self-hosted app, then add these variables under Worker `Settings -> Variables and Secrets`:
 
 | Variable | Description |
 | --- | --- |
 | `ACCESS_TEAM_DOMAIN` | Team domain, e.g. `https://your-team.cloudflareaccess.com` |
-| `ACCESS_AUD` | Application Audience (AUD) tag of the Access application |
+| `ACCESS_AUD` | Access application Audience (AUD) tag |
 
-3. Visit `https://your-domain/admin`, sign in, add a node under **Servers**, and save to reveal the install command and one-time token.
+3. Open `https://your-domain/admin`, add a node under **Servers**, and copy the install command and token.
 
 ---
 
 ## Install, Upgrade & Uninstall Collector
 
-### Option 1: One-line script (recommended, Docker-first / systemd fallback)
+### Option 1: One-line script (recommended)
 
-The Worker dynamically injects your origin into `/install.sh`, detects `linux/amd64` or `linux/arm64`, and verifies SHA-256 checksums. **Install and upgrade use the exact same command:**
+`/install.sh` injects the current origin, detects `linux/amd64` or `linux/arm64`, and verifies SHA-256. **Install and upgrade use the same command:**
 
 ```bash
 curl -fsSL https://status.example.com/install.sh | sudo sh
 ```
 
-- **First install**: When prompted `Enter node token (leave empty for pull mode):`, paste the token from **Copy Token** in `/admin` (hidden input via `/dev/tty`, never stored in shell history or `ps` argv). Press Enter with an empty line for pull mode.
-- **In-place upgrade**: If `/etc/pulsar-agent/agent.env` exists, the script preserves your token and settings and upgrades in place. You can also pass `-s -- --upgrade` explicitly (exits with an error if no existing config is found).
-- **No re-run for config edits**: Once on `v1.2.2`, changes to probe regions, targets, report interval, or probe interval in `/admin` hot-reload automatically.
-
-Common options:
+- **First install**: paste the token from **Copy Token** in `/admin` when prompted. The input is hidden. Leave it empty for pull mode.
+- **Upgrade**: if `/etc/pulsar-agent/agent.env` exists, the script keeps the token and settings. To force an upgrade, run `curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --upgrade`.
+- **Config changes**: on `v1.2.2`, probe and interval edits in `/admin` hot-reload automatically.
 
 | Option | Effect |
 | --- | --- |
-| `--upgrade` | Explicitly upgrade an existing installation while keeping token & config |
-| `--token-stdin` | Read token from stdin for non-interactive automation |
-| `--interval 15` | Initial push interval in seconds (default 15; overridden by server config) |
-| `--mode systemd` | Force systemd service mode |
-| `--url https://status.example.com` | Override panel origin manually |
+| `--upgrade` | Upgrade in place and keep token & config |
+| `--token-stdin` | Read the token from stdin |
+| `--interval 15` | Initial push interval in seconds (default 15) |
+| `--mode systemd` | Force systemd mode |
+| `--url https://status.example.com` | Override panel origin |
 | `--uninstall` | Remove container/service, binary, and `/etc/pulsar-agent` |
 
-### Option 2: Signed Debian / Ubuntu APT repository (`apt upgrade`)
+### Option 2: Signed Debian / Ubuntu APT repository
 
-Hosted on GitHub Pages (`https://murelux.github.io/pulsar/`), built and GPG-signed automatically via GitHub Actions on `agent/` changes or `v*` tags (`4096-bit RSA`, fingerprint `6A81 9355 AB20 13A2 4E00 3BD8 7189 B21D 8EAE 2A4C`).
+Hosted at `https://murelux.github.io/pulsar/`. GitHub Actions builds and GPG-signs packages on `agent/` changes or `v*` tags (`4096-bit RSA`, fingerprint `6A81 9355 AB20 13A2 4E00 3BD8 7189 B21D 8EAE 2A4C`).
 
 ```bash
 curl -fsSL https://murelux.github.io/pulsar/pulsar-archive-keyring.gpg | sudo tee /usr/share/keyrings/pulsar-archive-keyring.gpg >/dev/null
@@ -84,7 +69,7 @@ echo "deb [signed-by=/usr/share/keyrings/pulsar-archive-keyring.gpg] https://mur
 sudo apt update && sudo apt install -y pulsar-agent
 ```
 
-After initial install, create `/etc/pulsar-agent/agent.env` (`0600`) and enable the service:
+Then create `/etc/pulsar-agent/agent.env` (`0600`) and start the service:
 
 ```bash
 sudo install -m 0600 /dev/null /etc/pulsar-agent/agent.env
@@ -96,24 +81,24 @@ EOF
 sudo systemctl enable --now pulsar-agent
 ```
 
-Subsequent `sudo apt update && sudo apt upgrade` runs verify the GPG signature, upgrade the binary, and restart `pulsar-agent.service` while preserving `agent.env` and `probes.json`.
+Later `sudo apt update && sudo apt upgrade` verifies the signature, upgrades the binary, and restarts `pulsar-agent.service` while keeping `agent.env` and `probes.json`.
 
-### Optional: Cloudflare Tunnel VPC Pull Mode
+### Optional: Cloudflare Tunnel VPC pull mode
 
-Refer to `wrangler.example.jsonc` to bind `NODE_*` Workers VPC Services pointing to each host Tunnel's `127.0.0.1:9100`. Leave the token blank during install (or pass `-s -- --listen 127.0.0.1:9100`) to run the collector in read-only loopback HTTP mode.
-
----
-
-## Intervals & Overhead
-
-- Historical metrics are aggregated at **1-minute** intervals into Durable Object SQLite, matching Cloudflare Cron granularity.
-- Defaults are **15s report interval** and **60s probe interval**, with probe payloads sent only when a new round completes. With 4 regions (12 TCP targets), request count and bandwidth stay well within Cloudflare Workers free-tier limits for multiple VPSs.
+Bind `NODE_*` Workers VPC Services in `wrangler.example.jsonc`, pointing to each host Tunnel at `127.0.0.1:9100`. Leave the token empty during install, or run `curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --listen 127.0.0.1:9100`.
 
 ---
 
-## Use as an Original Monitor Theme
+## Features
 
-The built frontend also works as a theme for the original [Monitor](https://github.com/monitor-probe/monitor) panel. Install by repository URL in the panel Themes page, or pack `theme.tar.gz`:
+- **Five themes**: Ghost (default), Koi Pond, Bamboo Scroll, Plum Blossom, Cliffside Pine, plus a collapse option.
+- **Push mode (default)**: collectors report metrics over HTTPS.
+- **Go collector (`v1.2.2`)**: Docker-first (`FROM scratch`, read-only, 32 MB, UID `65534`), with a systemd fallback.
+- **Admin**: **Global Config → Servers → Probe Regions**, with auto-save. Up to **24 regions / 48 TCP targets**.
+- **Currencies & KiwiVM**: any `CNY / USD / GBP / EUR / JPY` pair, plus optional BandwagonHost traffic sync.
+- **Latency views**: homepage strips sorted by lowest ms; detail pages have carrier tabs, a peak-smoothing toggle, and an `ms` ranking grid.
+- **Intervals**: history is stored every **1 minute**. Defaults are **15s report** and **60s probe**; probe payloads go out only when a new round completes, which keeps multiple VPSs within the Workers free tier.
+- **Original Monitor theme**: the built frontend also works in the original [Monitor](https://github.com/monitor-probe/monitor) panel. Install by repository URL, or pack `theme.tar.gz`:
 
 ```bash
 bun run pack
@@ -123,7 +108,7 @@ bun run pack
 
 ## Local Development
 
-Requires [Bun](https://bun.sh); Go is required for agent tests.
+Requires [Bun](https://bun.sh). Agent tests also need Go.
 
 ```bash
 bun install
@@ -141,16 +126,15 @@ bun run cf:types     # Generate Worker types
 
 | Path | Method | Access | Notes |
 | --- | --- | --- | --- |
-| `/api/nodes` | `GET` / `HEAD` | Public read-only | Non-read returns 405; strips `hostname`, `remark`, `token_hash`, `vpc_binding`, `provider*` |
-| `/api/nodes/{id}/metrics` | `GET` / `HEAD` | Public read-only | Same as above; returns TCP latency only |
+| `/api/nodes` | `GET` / `HEAD` | Public read-only | Other methods return 405; strips `hostname`, `remark`, `token_hash`, `vpc_binding`, `provider*` |
+| `/api/nodes/{id}/metrics` | `GET` / `HEAD` | Public read-only | TCP latency only |
 | `/api/themes/inkpond/config` | `GET` / `HEAD` | Public read-only | Public theme config |
-| `/api/ws` | WebSocket | Public read-only | Live metrics broadcast |
-| `/api/report` | `POST` | Node Bearer token | SHA-256 + constant-time compare; 64 KB cap; returns config only when `x-probes-version` differs |
-| `/admin`, `/api/admin/*` | Admin | Cloudflare Access JWT | Verifies RS256, `iss`, `aud`, `exp`, `nbf`, email; KiwiVM `api_key` is never returned in plaintext |
-| `/install.sh` | `GET` | Public | Dynamically injects current origin |
+| `/api/ws` | WebSocket | Public read-only | Live metrics |
+| `/api/report` | `POST` | Node Bearer token | SHA-256 + constant-time compare; 64 KB cap |
+| `/admin`, `/api/admin/*` | Admin | Cloudflare Access JWT | Verifies RS256, `iss`, `aud`, `exp`, `nbf`, email; KiwiVM API keys are not returned |
+| `/install.sh` | `GET` | Public | Injects current origin |
 
-Collector runtime hardening:
-- **Docker**: `FROM scratch`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 32 MB memory limit, UID/GID `65534:65534`, no Docker socket mount.
+- **Docker**: `FROM scratch`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 32 MB, UID/GID `65534:65534`.
 - **systemd**: `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `MemoryMax=32M`, `TasksMax=32`.
 
 ---
