@@ -24,6 +24,7 @@ DEFAULT_ORIGIN="__PULSAR_ORIGIN__"
 UNSET_ORIGIN="__PULSAR""_ORIGIN__"
 BASE_URL="${PULSAR_URL:-$DEFAULT_ORIGIN}"
 LISTEN="127.0.0.1:9100"
+EXPLICIT_LISTEN=0
 MODE="auto"
 TOKEN="${PULSAR_TOKEN:-}"
 TOKEN_STDIN=0
@@ -49,6 +50,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --listen)
       LISTEN="${2:-127.0.0.1:9100}"
+      EXPLICIT_LISTEN=1
       shift 2
       ;;
     --url)
@@ -124,6 +126,18 @@ if [ "$UNINSTALL" -ne 1 ] && { [ "$UPGRADE" -eq 1 ] || { [ -z "$TOKEN" ] && [ -f
     LISTEN="$OLD_LISTEN"
   fi
   echo "Detected existing pulsar-agent config; upgrading in place while preserving token."
+elif [ "$UNINSTALL" -ne 1 ] && [ -z "$TOKEN" ] && [ "$EXPLICIT_LISTEN" -eq 0 ] && [ -t 2 ] && [ -r /dev/tty ]; then
+  printf '%s' "Enter node token (leave empty for pull mode): " >/dev/tty
+  OLD_STTY="$(stty -g </dev/tty 2>/dev/null || true)"
+  if [ -n "$OLD_STTY" ]; then
+    stty -echo </dev/tty 2>/dev/null || true
+  fi
+  IFS= read -r TOKEN </dev/tty || true
+  if [ -n "$OLD_STTY" ]; then
+    stty "$OLD_STTY" </dev/tty 2>/dev/null || true
+  fi
+  printf '\n' >/dev/tty
+  TOKEN="$(printf '%s' "$TOKEN" | tr -d ' \t\r\n')"
 fi
 
 BASE_URL="${BASE_URL%/}"

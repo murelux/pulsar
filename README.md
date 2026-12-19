@@ -42,7 +42,13 @@
 
 安装脚本由 Worker 动态注入当前访问域名，自动检测架构（`linux/amd64` 或 `linux/arm64`）并校验 SHA-256。
 
-推送模式安装（令牌由管理后台生成，仅显示一次）：
+推送模式安装（交互式隐藏输入令牌，不进命令历史）：
+
+```bash
+curl -fsSL https://status.example.com/install.sh | sudo sh
+```
+
+执行后提示 `Enter node token (leave empty for pull mode):` 时粘贴后台「复制令牌」拿到的令牌并回车即可。自动化/非交互环境也可通过 `--token-stdin` 传入：
 
 ```bash
 curl -fsSL https://status.example.com/install.sh -o /tmp/pulsar-install.sh && printf '%s' '<NODE_TOKEN>' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh
@@ -190,11 +196,13 @@ For a local deploy you can also use `bunx wrangler deploy`. Both `bunx` and `npx
 | `ACCESS_TEAM_DOMAIN` | Team domain, for example `https://your-team.cloudflareaccess.com` |
 | `ACCESS_AUD` | Application Audience (AUD) tag of the Access application |
 
-4. Sign in at `https://your-domain/admin`, add a node, and run the displayed one-line install command on your server:
+4. Sign in at `https://your-domain/admin`, add a node, run the short install command, and paste the copied token when prompted (hidden input, stays out of shell history):
 
 ```bash
-curl -fsSL https://status.example.com/install.sh -o /tmp/pulsar-install.sh && printf '%s' '<NODE_TOKEN>' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh
+curl -fsSL https://status.example.com/install.sh | sudo sh
 ```
+
+For non-interactive automation, pass the token with `--token-stdin`.
 
 To upgrade an existing agent in place (automatically preserves token and settings from `/etc/pulsar-agent/agent.env`):
 

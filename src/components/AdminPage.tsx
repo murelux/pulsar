@@ -472,9 +472,7 @@ export function AdminPage() {
     )
 
   const origin = typeof location !== "undefined" ? location.origin : ""
-  const installCmd = revealedToken
-    ? `curl -fsSL ${origin}/install.sh -o /tmp/pulsar-install.sh && printf '%s' '${revealedToken.token}' | sudo sh /tmp/pulsar-install.sh --token-stdin; rm -f /tmp/pulsar-install.sh`
-    : ""
+  const installCmd = `curl -fsSL ${origin}/install.sh | sudo sh`
 
   const renderTokenBanner = (inline = false) =>
     revealedToken ? (
@@ -486,7 +484,7 @@ export function AdminPage() {
       >
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <h3 className="min-w-0 flex-1 text-sm font-semibold break-words">
-            「{revealedToken.nodeName}」推送安装命令（仅显示一次）
+            「{revealedToken.nodeName}」安装与令牌（令牌仅显示一次）
           </h3>
           <button
             type="button"
@@ -500,7 +498,7 @@ export function AdminPage() {
           </button>
         </div>
         <p className="text-xs break-words text-muted-foreground">
-          服务器仅保存 SHA-256 哈希，关闭后无法再次查看明文令牌。请在目标服务器执行以下命令安装（每秒实时上报，支持 Docker 优先与 systemd 回退）：
+          服务器仅保存 SHA-256 哈希，关闭后无法再次查看明文令牌。先复制安装命令在服务器执行，提示输入令牌时点击「复制令牌」粘贴回车即可（隐藏输入，不进命令历史）；已安装节点直接运行同一条命令即可原地升级并保留原令牌。
         </p>
         <pre className="w-full max-w-full min-w-0 overflow-x-auto rounded-lg border bg-background/80 p-3 font-mono text-xs break-all whitespace-pre-wrap sm:break-normal sm:whitespace-pre">
           {installCmd}
@@ -542,7 +540,7 @@ export function AdminPage() {
                 "复制失败"
               )
             ) : (
-              "仅复制令牌"
+              "复制令牌"
             )}
           </button>
         </div>
