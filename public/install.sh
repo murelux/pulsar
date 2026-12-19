@@ -29,6 +29,7 @@ TOKEN="${PULSAR_TOKEN:-}"
 TOKEN_STDIN=0
 INTERVAL="15"
 PUSH_URL=""
+UPGRADE=0
 UNINSTALL=0
 CONFIG_DIR="/etc/pulsar-agent"
 CONFIG_FILE="${CONFIG_DIR}/probes.json"
@@ -71,6 +72,10 @@ while [ "$#" -gt 0 ]; do
       INTERVAL="${2:-15}"
       shift 2
       ;;
+    --upgrade)
+      UPGRADE=1
+      shift
+      ;;
     --uninstall)
       UNINSTALL=1
       shift
@@ -85,6 +90,40 @@ done
 if [ "$TOKEN_STDIN" -eq 1 ]; then
   IFS= read -r TOKEN || true
   TOKEN="$(printf '%s' "$TOKEN" | tr -d '\r\n')"
+fi
+
+read_env_var() {
+  key="$1"
+  [ -f "$ENV_FILE" ] || return 0
+  awk -v k="$key=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$ENV_FILE" | tr -d '\r\n'
+}
+
+if [ "$UNINSTALL" -ne 1 ] && { [ "$UPGRADE" -eq 1 ] || { [ -z "$TOKEN" ] && [ -f "$ENV_FILE" ]; }; }; then
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "Please run as root (e.g. via sudo)." >&2
+    exit 1
+  fi
+  if [ ! -f "$ENV_FILE" ]; then
+    echo "No existing pulsar-agent config found at ${ENV_FILE}." >&2
+    exit 1
+  fi
+  OLD_TOKEN="$(read_env_var PULSAR_TOKEN)"
+  OLD_PUSH_URL="$(read_env_var PULSAR_PUSH_URL)"
+  OLD_INTERVAL="$(read_env_var PULSAR_INTERVAL)"
+  OLD_LISTEN="$(read_env_var PULSAR_LISTEN)"
+  if [ -z "$TOKEN" ] && [ -n "$OLD_TOKEN" ]; then
+    TOKEN="$OLD_TOKEN"
+  fi
+  if [ -z "$PUSH_URL" ] && [ -n "$OLD_PUSH_URL" ]; then
+    PUSH_URL="$OLD_PUSH_URL"
+  fi
+  if [ "$INTERVAL" = "15" ] && [ -n "$OLD_INTERVAL" ]; then
+    INTERVAL="$OLD_INTERVAL"
+  fi
+  if [ "$LISTEN" = "127.0.0.1:9100" ] && [ -n "$OLD_LISTEN" ]; then
+    LISTEN="$OLD_LISTEN"
+  fi
+  echo "Detected existing pulsar-agent config; upgrading in place while preserving token."
 fi
 
 BASE_URL="${BASE_URL%/}"
