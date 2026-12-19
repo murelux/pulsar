@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils"
 
 const INPUT =
   "h-9 w-full min-w-0 rounded-lg border bg-background/70 px-3 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-focus"
+const SELECT = cn(INPUT, "pulsar-select")
 const LABEL = "flex min-w-0 flex-col gap-1 text-xs"
 const BTN =
   "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none hover:bg-secondary focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
@@ -158,8 +159,8 @@ export function AdminPage() {
   const [nodes, setNodes] = useState<AdminNode[]>([])
   const [settings, setSettings] = useState<AdminSettings | null>(null)
   const [editingId, setEditingId] = useState<number | "new" | null>(null)
-  const [editingRegionIdx, setEditingRegionIdx] = useState<number | null>(null)
   const [draft, setDraft] = useState<NodeDraft | null>(null)
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
   const [revealedToken, setRevealedToken] = useState<{ nodeId: number; nodeName: string; token: string } | null>(null)
   const [copied, setCopied] = useState<{ key: "cmd" | "token"; ok: boolean } | null>(null)
   const [error, setError] = useState("")
@@ -168,14 +169,26 @@ export function AdminPage() {
   const [loading, setLoading] = useState(true)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastSavedRef = useRef<string>("")
+  const saveSeqRef = useRef(0)
   const busy = busyAction !== null
 
   useEffect(() => {
     return () => {
       if (noticeTimer.current) clearTimeout(noticeTimer.current)
       if (copyTimer.current) clearTimeout(copyTimer.current)
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     }
   }, [])
+
+  const settingsSnapshot = (cfg: AdminSettings) =>
+    JSON.stringify({
+      site_name: cfg.site_name,
+      history_days: cfg.history_days,
+      theme_config: cfg.theme_config,
+      probe_config: cfg.probe_config,
+    })
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -184,6 +197,8 @@ export function AdminPage() {
       const [me, nodeRes, cfg] = await Promise.all([adminFetchMe(), adminFetchNodes(), adminFetchSettings()])
       setEmail(me.email)
       setNodes(nodeRes.nodes)
+      lastSavedRef.current = settingsSnapshot(cfg)
+      setSaveState("idle")
       setSettings(cfg)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -199,6 +214,8 @@ export function AdminPage() {
         if (!active) return
         setEmail(me.email)
         setNodes(nodeRes.nodes)
+        lastSavedRef.current = settingsSnapshot(cfg)
+        setSaveState("idle")
         setSettings(cfg)
       })
       .catch((e: unknown) => {
@@ -357,38 +374,56 @@ export function AdminPage() {
     }
   }
 
-  const saveSettings = async () => {
-    if (!settings) return
-    setBusyAction("saveSettings")
-    setError("")
-    try {
-      const saved = await adminUpdateSettings({
+  useEffect(() => {
+    if (!settings || loading) return
+    const snap = settingsSnapshot(settings)
+    if (snap === lastSavedRef.current) return
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
+    autoSaveTimer.current = setTimeout(() => {
+      const seq = ++saveSeqRef.current
+      setSaveState("saving")
+      void adminUpdateSettings({
         site_name: settings.site_name,
         history_days: settings.history_days,
         theme_config: settings.theme_config,
         probe_config: settings.probe_config,
       })
+        .then((saved) => {
+          if (seq !== saveSeqRef.current) return
+          lastSavedRef.current = settingsSnapshot(saved)
+          setSaveState("saved")
+          try {
+            localStorage.removeItem("inkpond:config")
+          } catch {
+            // Ignore storage errors.
+          }
+        })
+        .catch((e: unknown) => {
+          if (seq !== saveSeqRef.current) return
+          setSaveState("error")
+          setError(e instanceof Error ? e.message : String(e))
+        })
+    }, 500)
+    return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
+    }
+  }, [settings, loading])
+
+  const resetAll = async () => {
+    if (!confirm("将站点设置恢复为默认配置吗？节点实时数据与历史记录会完整保留。")) return
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
+    setBusyAction("resetAll")
+    setError("")
+    try {
+      const saved = await adminResetDefaults()
+      lastSavedRef.current = settingsSnapshot(saved)
+      setSaveState("idle")
       setSettings(saved)
       try {
         localStorage.removeItem("inkpond:config")
       } catch {
         // Ignore storage errors.
       }
-      flash("站点与主题设置已保存")
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  const resetAll = async () => {
-    if (!confirm("将站点设置恢复为默认配置吗？节点实时数据与历史记录会完整保留。")) return
-    setBusyAction("resetAll")
-    setError("")
-    try {
-      const saved = await adminResetDefaults()
-      setSettings(saved)
       await reload()
       flash("已恢复默认配置")
     } catch (e) {
@@ -415,7 +450,6 @@ export function AdminPage() {
         cu_tcp: "",
         cm_tcp: "",
       }
-      setEditingRegionIdx(cur.probe_config.regions.length)
       return {
         ...cur,
         probe_config: { ...cur.probe_config, regions: [...cur.probe_config.regions, next] },
@@ -424,7 +458,6 @@ export function AdminPage() {
   }
 
   const removeProbeRegion = (idx: number) => {
-    setEditingRegionIdx((cur) => (cur === idx ? null : cur !== null && cur > idx ? cur - 1 : cur))
     setSettings((cur) => {
       if (!cur) return cur
       const regions = cur.probe_config.regions.filter((_, i) => i !== idx)
@@ -540,7 +573,7 @@ export function AdminPage() {
           <label className={LABEL}>
             <span className="text-muted-foreground">服务商（流量同步）</span>
             <select
-              className={INPUT}
+              className={SELECT}
               value={draft.provider}
               onChange={(e) =>
                 setDraft({
@@ -629,7 +662,7 @@ export function AdminPage() {
           </label>
           <label className={LABEL}>
             <span className="text-muted-foreground">计费周期</span>
-            <select className={INPUT} value={draft.billing_cycle} onChange={(e) => setDraft({ ...draft, billing_cycle: e.target.value })}>
+            <select className={SELECT} value={draft.billing_cycle} onChange={(e) => setDraft({ ...draft, billing_cycle: e.target.value })}>
               <option value="monthly">月付</option>
               <option value="quarterly">季付</option>
               <option value="semiannual">半年付</option>
@@ -651,7 +684,7 @@ export function AdminPage() {
               </label>
               <label className={LABEL}>
                 <span className="text-muted-foreground">流量统计方式</span>
-                <select className={INPUT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
+                <select className={SELECT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
                   <option value="sum">双向合计</option>
                   <option value="max">取大值</option>
                   <option value="up">仅上行</option>
@@ -666,7 +699,7 @@ export function AdminPage() {
           )}
           <label className={LABEL}>
             <span className="text-muted-foreground">单位进制</span>
-            <select className={INPUT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
+            <select className={SELECT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
               <option value="1024">1024 (GiB)</option>
               <option value="1000">1000 (GB)</option>
             </select>
@@ -682,7 +715,7 @@ export function AdminPage() {
           {settings && settings.vpc_bindings.length > 0 && (
             <label className={cn(LABEL, "sm:col-span-2")}>
               <span className="text-muted-foreground">可选 VPC 拉取绑定</span>
-              <select className={INPUT} value={draft.vpc_binding} onChange={(e) => setDraft({ ...draft, vpc_binding: e.target.value })}>
+              <select className={SELECT} value={draft.vpc_binding} onChange={(e) => setDraft({ ...draft, vpc_binding: e.target.value })}>
                 <option value="">不使用（仅推送模式）</option>
                 {settings.vpc_bindings.map((b) => (
                   <option key={b} value={b}>{b}</option>
@@ -730,6 +763,11 @@ export function AdminPage() {
               </button>
             )}
             {node && (
+              <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
+                取消
+              </button>
+            )}
+            {node && (
               <button type="button" className={BTN} onClick={() => void rotateToken(node)} disabled={busy}>
                 {busyAction === `token:${node.id}`
                   ? node.has_token
@@ -740,9 +778,11 @@ export function AdminPage() {
                     : "生成令牌"}
               </button>
             )}
-            <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
-              取消
-            </button>
+            {!node && (
+              <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
+                取消
+              </button>
+            )}
             <button type="button" className={BTN_PRIMARY} onClick={() => void saveNode()} disabled={busy}>
               {busyAction === (node ? `saving:${node.id}` : "saving:new") ? "保存中…" : "保存节点"}
             </button>
@@ -789,20 +829,22 @@ export function AdminPage() {
           {settings && (
             <section className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-base font-semibold">全局配置</h2>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" className={BTN} onClick={() => void resetAll()} disabled={busy}>
-                    {busyAction === "resetAll" ? "恢复中…" : "恢复默认"}
-                  </button>
-                  <button type="button" className={BTN_PRIMARY} onClick={() => void saveSettings()} disabled={busy}>
-                    {busyAction === "saveSettings" ? "保存中…" : "保存配置"}
-                  </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-base font-semibold">全局配置</h2>
+                  {saveState !== "idle" && (
+                    <span className={cn("text-xs", saveState === "error" ? "text-hot" : "text-muted-foreground")}>
+                      {saveState === "saving" ? "保存中…" : saveState === "saved" ? "已自动保存" : "自动保存失败"}
+                    </span>
+                  )}
                 </div>
+                <button type="button" className={BTN} onClick={() => void resetAll()} disabled={busy}>
+                  {busyAction === "resetAll" ? "恢复中…" : "恢复默认"}
+                </button>
               </div>
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="space-y-3">
                   <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">站点与页面显示</p>
-                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <label className={LABEL}>
                       <span className="text-muted-foreground">站点名称</span>
                       <input className={INPUT} value={settings.site_name} onChange={(e) => setSettings({ ...settings, site_name: e.target.value })} />
@@ -810,7 +852,7 @@ export function AdminPage() {
                     <label className={LABEL}>
                       <span className="text-muted-foreground">默认场景</span>
                       <select
-                        className={INPUT}
+                        className={SELECT}
                         value={settings.theme_config.scene}
                         onChange={(e) =>
                           setSettings({
@@ -829,7 +871,7 @@ export function AdminPage() {
                     <label className={LABEL}>
                       <span className="text-muted-foreground">主要货币</span>
                       <select
-                        className={INPUT}
+                        className={SELECT}
                         value={settings.theme_config.primary_currency}
                         onChange={(e) => {
                           const v = e.target.value
@@ -847,7 +889,28 @@ export function AdminPage() {
                         <option value="JPY">JPY 日元</option>
                       </select>
                     </label>
-                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-3")}>
+                    <label className={LABEL}>
+                      <span className="text-muted-foreground">对比货币</span>
+                      <select
+                        className={SELECT}
+                        value={settings.theme_config.secondary_currency}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          const next = v === "CNY" || v === "GBP" || v === "EUR" || v === "JPY" ? v : "USD"
+                          setSettings({
+                            ...settings,
+                            theme_config: { ...settings.theme_config, secondary_currency: next },
+                          })
+                        }}
+                      >
+                        <option value="CNY">CNY 人民币</option>
+                        <option value="USD">USD 美元</option>
+                        <option value="GBP">GBP 英镑</option>
+                        <option value="EUR">EUR 欧元</option>
+                        <option value="JPY">JPY 日元</option>
+                      </select>
+                    </label>
+                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-4")}>
                       <span className="text-muted-foreground">页首公告</span>
                       <textarea
                         className={cn(INPUT, "h-16 py-2")}
@@ -855,7 +918,7 @@ export function AdminPage() {
                         onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, notice: e.target.value } })}
                       />
                     </label>
-                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-3")}>
+                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-4")}>
                       <span className="text-muted-foreground">页脚文字</span>
                       <input
                         className={INPUT}
@@ -872,8 +935,8 @@ export function AdminPage() {
                         ["show_toolbar", "显示搜索排序"],
                         ["show_price", "显示价格"],
                         ["show_cost", "显示支出统计"],
-                        ["live_rates", "启用实时汇率"],
-                        ["show_ping", "显示三网延迟"],
+                        ["live_rates", "实时汇率"],
+                        ["show_ping", "显示网络延迟"],
                       ] as const
                     ).map(([key, label]) => (
                       <label key={key} className="flex min-h-8 items-center gap-1.5">
@@ -899,7 +962,7 @@ export function AdminPage() {
                     <label className={LABEL}>
                       <span className="text-muted-foreground">锦鲤数量</span>
                       <select
-                        className={INPUT}
+                        className={SELECT}
                         value={settings.theme_config.pond_fish}
                         onChange={(e) =>
                           setSettings({
@@ -916,7 +979,7 @@ export function AdminPage() {
                     <label className={LABEL}>
                       <span className="text-muted-foreground">竹影疏密</span>
                       <select
-                        className={INPUT}
+                        className={SELECT}
                         value={settings.theme_config.bamboo_density}
                         onChange={(e) =>
                           setSettings({
@@ -1030,30 +1093,24 @@ export function AdminPage() {
           {settings && (
             <section className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-base font-semibold">
-                  探测地区（{settings.probe_config.regions.length} 个 · {countConfiguredProbes(settings.probe_config.regions)} / 48 条 TCP）
-                </h2>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className={BTN}
-                    onClick={addProbeRegion}
-                    disabled={busy || settings.probe_config.regions.length >= 24}
-                  >
-                    新增地区
-                  </button>
-                  <button
-                    type="button"
-                    className={BTN_PRIMARY}
-                    onClick={() => {
-                      setEditingRegionIdx(null)
-                      void saveSettings()
-                    }}
-                    disabled={busy}
-                  >
-                    {busyAction === "saveSettings" ? "保存中…" : "保存探测地区"}
-                  </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-base font-semibold">
+                    探测地区（{settings.probe_config.regions.length} 个 · {countConfiguredProbes(settings.probe_config.regions)} / 48 条 TCP）
+                  </h2>
+                  {saveState !== "idle" && (
+                    <span className={cn("text-xs", saveState === "error" ? "text-hot" : "text-muted-foreground")}>
+                      {saveState === "saving" ? "保存中…" : saveState === "saved" ? "已自动保存" : "自动保存失败"}
+                    </span>
+                  )}
                 </div>
+                <button
+                  type="button"
+                  className={BTN}
+                  onClick={addProbeRegion}
+                  disabled={busy || settings.probe_config.regions.length >= 24}
+                >
+                  新增地区
+                </button>
               </div>
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1115,9 +1172,9 @@ export function AdminPage() {
                     />
                   </label>
                   <label className={LABEL}>
-                    <span className="text-muted-foreground">首页色块时间范围</span>
+                    <span className="text-muted-foreground">延迟色块范围</span>
                     <select
-                      className={INPUT}
+                      className={SELECT}
                       value={settings.theme_config.ping_hours}
                       onChange={(e) =>
                         setSettings({
@@ -1133,7 +1190,7 @@ export function AdminPage() {
                   </label>
                 </div>
                 <p className="min-w-0 text-xs break-words text-muted-foreground">
-                  仅 TCP 握手探测（采集器 v1.2.2+ 自动热更新上报与探测间隔；先解析 IPv4 并缓存 5 分钟，握手完成即停表、连测 3 次取中位数、限 4 并发，且仅在有新一轮探测结果时上报）。
+                  修改后自动保存；仅 TCP 握手探测（采集器 v1.2.2+ 自动热更新上报与探测间隔，留空自动跳过）。
                 </p>
 
                 {settings.probe_config.regions.length === 0 ? (
@@ -1141,85 +1198,59 @@ export function AdminPage() {
                     暂无探测地区，点击「新增地区」添加。
                   </p>
                 ) : (
-                  <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
-                    {settings.probe_config.regions.map((r, idx) => {
-                      const isEditingRegion = editingRegionIdx === idx
-                      return (
-                        <div
-                          key={idx}
-                          className={cn(
-                            "min-w-0 rounded-lg border border-border/70 bg-background/40 p-3",
-                            isEditingRegion && "space-y-3 sm:p-4 md:col-span-2",
-                          )}
+                  <div className="grid min-w-0 gap-2.5">
+                    {settings.probe_config.regions.map((r, idx) => (
+                      <div
+                        key={idx}
+                        className="grid min-w-0 grid-cols-1 items-end gap-2.5 rounded-lg border border-border/70 bg-background/40 p-3 sm:grid-cols-[8.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                      >
+                        <label className={LABEL}>
+                          <span className="text-muted-foreground">地区</span>
+                          <input
+                            className={INPUT}
+                            value={r.region}
+                            onChange={(e) => updateProbeRegion(idx, { region: e.target.value })}
+                            placeholder="北京"
+                            maxLength={16}
+                          />
+                        </label>
+                        <label className={LABEL}>
+                          <span className="text-muted-foreground">电信 TCP</span>
+                          <input
+                            className={INPUT}
+                            value={r.ct_tcp}
+                            onChange={(e) => updateProbeRegion(idx, { ct_tcp: e.target.value })}
+                            placeholder="host:80"
+                          />
+                        </label>
+                        <label className={LABEL}>
+                          <span className="text-muted-foreground">联通 TCP</span>
+                          <input
+                            className={INPUT}
+                            value={r.cu_tcp}
+                            onChange={(e) => updateProbeRegion(idx, { cu_tcp: e.target.value })}
+                            placeholder="host:80"
+                          />
+                        </label>
+                        <label className={LABEL}>
+                          <span className="text-muted-foreground">移动 TCP</span>
+                          <input
+                            className={INPUT}
+                            value={r.cm_tcp}
+                            onChange={(e) => updateProbeRegion(idx, { cm_tcp: e.target.value })}
+                            placeholder="host:80"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className={cn(BTN, "text-hot hover:border-hot/40")}
+                          onClick={() => removeProbeRegion(idx)}
+                          disabled={busy}
                         >
-                          <div className="flex min-w-0 items-center justify-between gap-3">
-                            <span className="min-w-0 truncate text-sm font-medium">
-                              {r.region.trim() || "未命名地区"}
-                            </span>
-                            <div className="flex shrink-0 gap-2">
-                              <button
-                                type="button"
-                                className={BTN}
-                                aria-expanded={isEditingRegion}
-                                onClick={() => setEditingRegionIdx(isEditingRegion ? null : idx)}
-                                disabled={busy}
-                              >
-                                {isEditingRegion ? "收起" : "编辑"}
-                              </button>
-                              <button
-                                type="button"
-                                className={cn(BTN, "text-hot hover:border-hot/40")}
-                                onClick={() => removeProbeRegion(idx)}
-                                disabled={busy}
-                              >
-                                删除
-                              </button>
-                            </div>
-                          </div>
-                          {isEditingRegion && (
-                            <div className="grid min-w-0 grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-4">
-                              <label className={LABEL}>
-                                <span className="text-muted-foreground">地区名称</span>
-                                <input
-                                  className={INPUT}
-                                  value={r.region}
-                                  onChange={(e) => updateProbeRegion(idx, { region: e.target.value })}
-                                  placeholder="北京 / 上海 / 深圳"
-                                  maxLength={16}
-                                />
-                              </label>
-                              <label className={LABEL}>
-                                <span className="text-muted-foreground">电信 TCP</span>
-                                <input
-                                  className={INPUT}
-                                  value={r.ct_tcp}
-                                  onChange={(e) => updateProbeRegion(idx, { ct_tcp: e.target.value })}
-                                  placeholder="host:80"
-                                />
-                              </label>
-                              <label className={LABEL}>
-                                <span className="text-muted-foreground">联通 TCP</span>
-                                <input
-                                  className={INPUT}
-                                  value={r.cu_tcp}
-                                  onChange={(e) => updateProbeRegion(idx, { cu_tcp: e.target.value })}
-                                  placeholder="host:80"
-                                />
-                              </label>
-                              <label className={LABEL}>
-                                <span className="text-muted-foreground">移动 TCP</span>
-                                <input
-                                  className={INPUT}
-                                  value={r.cm_tcp}
-                                  onChange={(e) => updateProbeRegion(idx, { cm_tcp: e.target.value })}
-                                  placeholder="host:80"
-                                />
-                              </label>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
+                          删除
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </Card>

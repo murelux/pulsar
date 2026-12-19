@@ -56,6 +56,7 @@ export type ThemeConfig = {
   show_price: boolean
   show_cost: boolean
   primary_currency: PrimaryCurrency
+  secondary_currency: PrimaryCurrency
   live_rates: boolean
   show_ping: boolean
   ping_hours: "1" | "6" | "24"
@@ -180,6 +181,7 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   show_price: true,
   show_cost: true,
   primary_currency: "CNY",
+  secondary_currency: "USD",
   live_rates: true,
   show_ping: true,
   ping_hours: "1",
@@ -646,6 +648,15 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
       t.primary_currency === "JPY"
     ) {
       theme.primary_currency = t.primary_currency
+    }
+    if (
+      t.secondary_currency === "CNY" ||
+      t.secondary_currency === "USD" ||
+      t.secondary_currency === "GBP" ||
+      t.secondary_currency === "EUR" ||
+      t.secondary_currency === "JPY"
+    ) {
+      theme.secondary_currency = t.secondary_currency
     }
     if (typeof t.live_rates === "boolean") theme.live_rates = t.live_rates
     if (typeof t.show_ping === "boolean") theme.show_ping = t.show_ping

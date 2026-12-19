@@ -16,7 +16,7 @@ import {
   stripProbeProtocol,
   type ProbeCarrier,
 } from "@/lib/latency"
-import { convert, convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
+import { convertTo, remaining, type PrimaryCurrency, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
   RATE_FLOOR, sinceSeen, snugRateAxis, trafficBytes, windows, withGaps,
@@ -203,12 +203,13 @@ const RESOURCE_KEYS = ["cpu", "mem_used", "swap_used", "rx", "tx", "disk_used", 
  *
  * `price` is the operator's `show_price` setting.
  */
-export function NodeDetail({ node, historyDays, price, rates, primary, tab: controlledTab, onTab }: {
+export function NodeDetail({ node, historyDays, price, rates, primary, secondary = "USD", tab: controlledTab, onTab }: {
   node: Node
   historyDays: number
   price: boolean
   rates: Rates
   primary: PrimaryCurrency
+  secondary?: PrimaryCurrency
   tab?: TabKey
   onTab?: (tab: TabKey) => void
 }) {
@@ -225,7 +226,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   const hours = picked[tab]
   const [smooth, setSmooth] = useState(false)
   const [pingProto, setPingProto] = useState<"tcp" | "udp" | "all">("tcp")
-  const [hiddenCarriers, setHiddenCarriers] = useState<ProbeCarrier[]>([])
+  const [selectedCarrier, setSelectedCarrier] = useState<ProbeCarrier | null>(null)
   // Probes switched off. Hiding a slow one is what makes the fast ones readable,
   // as the axis rescales to what remains.
   const [hiddenProbes, setHiddenProbes] = useState<number[]>([])
@@ -511,37 +512,30 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
     return order.filter((c) => protoPingSeries.some((s) => s.carrier === c))
   }, [protoPingSeries])
   const hasCarrierToggle = presentCarriers.length > 1
+  const effectiveCarrier: ProbeCarrier | null = hasCarrierToggle
+    ? selectedCarrier && presentCarriers.includes(selectedCarrier)
+      ? selectedCarrier
+      : presentCarriers[0]
+    : null
   const visiblePingSeries = useMemo(() => {
-    const filtered = hasCarrierToggle
-      ? protoPingSeries.filter((s) => s.carrier === "other" || !hiddenCarriers.includes(s.carrier))
+    const filtered = effectiveCarrier
+      ? protoPingSeries.filter((s) => s.carrier === effectiveCarrier || s.carrier === "other")
       : protoPingSeries
-    const regionCounts = new Map<string, number>()
-    for (const s of filtered) {
-      if (s.region) regionCounts.set(s.region, (regionCounts.get(s.region) ?? 0) + 1)
-    }
     return filtered.map((s) => {
       const chipLabel = s.region
-        ? (regionCounts.get(s.region) ?? 0) > 1 && s.carrier !== "other"
-          ? `${s.region} ${s.carrier}`
-          : s.region
+        ? s.region
         : hasProtoToggle && effectiveProto !== "all"
           ? stripProbeProtocol(s.name)
           : s.name
       return { ...s, chipLabel }
     })
-  }, [protoPingSeries, hasCarrierToggle, hiddenCarriers, hasProtoToggle, effectiveProto])
+  }, [protoPingSeries, effectiveCarrier, hasProtoToggle, effectiveProto])
   const rankedProbes = useMemo(() => {
     return visiblePingSeries
       .map((s) => {
         const last = s.points[s.points.length - 1]
         const latest: number | null | undefined = last ? last.latency : undefined
-        const regionLabel = s.region
-          ? s.carrier !== "other"
-            ? `${s.region}${s.carrier}`
-            : s.region
-          : s.carrier !== "other"
-            ? s.carrier
-            : stripProbeProtocol(s.name)
+        const regionLabel = s.region || (s.carrier !== "other" ? s.carrier : stripProbeProtocol(s.name))
         const protoLabel = s.proto === "tcp" ? "TCP" : s.proto === "udp" ? "UDP" : ""
         return { id: s.id, name: s.name, regionLabel, protoLabel, latest }
       })
@@ -790,12 +784,11 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
   // An amount in both counting currencies, the operator's first; or as billed
   // where the rate is unknown.
   const both = (amount: number) => {
-    const c = convert(amount, node.currency, rates)
-    if (!c) return money(amount, node.currency)
-    if (primary === "CNY") return `${money(c.cny, "CNY")} · ${money(c.usd, "USD")}`
-    if (primary === "USD") return `${money(c.usd, "USD")} · ${money(c.cny, "CNY")}`
-    const target = convertTo(amount, node.currency, primary, rates)
-    return `${target !== null ? money(target, primary) : money(c.cny, "CNY")} · ${money(c.cny, "CNY")}`
+    const primaryVal = convertTo(amount, node.currency, primary, rates)
+    const first = primaryVal !== null ? money(primaryVal, primary) : money(amount, node.currency)
+    if (secondary === primary) return first
+    const secondaryVal = convertTo(amount, node.currency, secondary, rates)
+    return secondaryVal !== null ? `${first} · ${money(secondaryVal, secondary)}` : first
   }
   const billedIn = node.currency.toUpperCase()
   const used = monthUsage(node)
@@ -993,17 +986,13 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
           {tab === "latency" && hasCarrierToggle && (
             <div role="group" aria-label="运营商" className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-secondary/70 p-0.5 sm:h-7">
               {presentCarriers.map((carrier) => {
-                const on = !hiddenCarriers.includes(carrier)
+                const on = effectiveCarrier === carrier
                 return (
                   <button
                     key={carrier}
                     type="button"
                     aria-pressed={on}
-                    onClick={() =>
-                      setHiddenCarriers((prev) =>
-                        prev.includes(carrier) ? prev.filter((c) => c !== carrier) : [...prev, carrier],
-                      )
-                    }
+                    onClick={() => setSelectedCarrier(carrier)}
                     className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:h-6 ${RING} ${
                       on
                         ? "bg-card text-foreground shadow-xs"

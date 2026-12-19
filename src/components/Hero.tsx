@@ -96,12 +96,13 @@ function Stat({ label, children, foot, wide = false, row = false }: { label: str
   )
 }
 
-/** An amount in the operator's counting currency, the secondary reference beneath it. */
-function inOrder({ cny, usd, primary, rates }: { cny: number; usd: number; primary: PrimaryCurrency; rates: Rates }) {
-  if (primary === "CNY") return { first: money(cny, "CNY"), second: money(usd, "USD") }
-  if (primary === "USD") return { first: money(usd, "USD"), second: money(cny, "CNY") }
-  const val = convertTo(cny, "CNY", primary, rates)
-  return { first: val !== null ? money(val, primary) : money(cny, "CNY"), second: money(cny, "CNY") }
+/** An amount in the operator's primary currency, and secondary comparison currency beneath it. */
+function inOrder({ cny, primary, secondary, rates }: { cny: number; primary: PrimaryCurrency; secondary: PrimaryCurrency; rates: Rates }) {
+  const firstVal = convertTo(cny, "CNY", primary, rates)
+  const first = firstVal !== null ? money(firstVal, primary) : money(cny, "CNY")
+  if (secondary === primary) return { first, second: "" }
+  const secondVal = convertTo(cny, "CNY", secondary, rates)
+  return { first, second: secondVal !== null ? money(secondVal, secondary) : "" }
 }
 
 /**
@@ -114,7 +115,7 @@ function inOrder({ cny, usd, primary, rates }: { cny: number; usd: number; prima
  * The block is `data-pond-avoid`: the fish swim round it and fade beneath it;
  * and `data-sky-dim`: the ghosts drift through it, fading under the text.
  */
-function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, primary, onOpen }: {
+function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, primary, secondary, onOpen }: {
   nodes: Node[]
   scope: Node[]
   region: string | null
@@ -123,6 +124,7 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
   cost: boolean
   rates: Rates
   primary: PrimaryCurrency
+  secondary: PrimaryCurrency
   onOpen?: (id: number) => void
 }) {
   const online = nodes.filter((n) => n.online)
@@ -154,10 +156,9 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
     })
     .sort((a, b) => a.days - b.days)[0]
 
-  const spent = inOrder({ cny: spend.cny, usd: spend.usd, primary, rates })
-  const kept = inOrder({ cny: left.cny, usd: left.usd, primary, rates })
-  const refCode = primary === "CNY" ? "USD" : primary
-  const refRate = rates.cny[refCode] ?? 0
+  const spent = inOrder({ cny: spend.cny, primary, secondary, rates })
+  const kept = inOrder({ cny: left.cny, primary, secondary, rates })
+  const pairRate = secondary !== primary ? convertTo(1, primary, secondary, rates) : null
 
   return (
     <div data-sky-dim="" data-pond-dim="" data-ink-dim="" className="min-w-0">
@@ -216,12 +217,12 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
           come before the first card. */}
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-5 sm:mt-6 sm:flex sm:flex-wrap sm:gap-y-6 sm:pt-6 lg:max-xl:grid lg:max-xl:grid-cols-2 lg:max-xl:gap-x-8 [&>*]:lg:max-xl:col-span-1 [&>*]:lg:max-xl:border-l-0 [&>*]:lg:max-xl:pl-0">
         {cost && (
-          <Stat label="月均支出" foot={spend.count ? spent.second : "还没有填写价格"}>
+          <Stat label="月均支出" foot={spend.count ? (spent.second || undefined) : "还没有填写价格"}>
             <span className="tnum">{spend.count ? spent.first : "—"}</span>
           </Stat>
         )}
         {cost && (
-          <Stat label="剩余价值" foot={left.count ? kept.second : "没有可折算的"}>
+          <Stat label="剩余价值" foot={left.count ? (kept.second || undefined) : "没有可折算的"}>
             <span className="tnum">{left.count ? kept.first : "—"}</span>
           </Stat>
         )}
@@ -253,7 +254,10 @@ function Overview({ nodes, scope, region, onRegion, showChips, cost, rates, prim
 
       {cost && (spend.count > 0 || left.count > 0) && (
         <p className="tnum mt-5 text-[11px] text-muted-foreground">
-          汇率 1 {refCode} = ¥{refRate >= 1 ? refRate.toFixed(4) : refRate.toFixed(5)} · {rates.live ? `${rates.date.slice(5)} 更新` : "参考值，未取到当日汇率"}
+          {pairRate !== null
+            ? `汇率 1 ${primary} = ${pairRate >= 1 ? pairRate.toFixed(4) : pairRate.toFixed(5)} ${secondary} · `
+            : "汇率 "}
+          {rates.live ? `${rates.date.slice(5)} 更新` : "参考值，未取到当日汇率"}
           {[...new Set([...spend.missing, ...left.missing])].length > 0 &&
             ` · ${[...new Set([...spend.missing, ...left.missing])].join("、")} 无汇率，未计入`}
         </p>
@@ -275,6 +279,7 @@ export const Hero = memo(function Hero({
   cost,
   rates,
   primary,
+  secondary,
 }: {
   nodes: Node[]
   scope: Node[]
@@ -287,6 +292,7 @@ export const Hero = memo(function Hero({
   cost: boolean
   rates: Rates
   primary: PrimaryCurrency
+  secondary: PrimaryCurrency
 }) {
   const hasCountries = scope.some((n) => n.country)
   const showChips = globe && hasCountries
@@ -314,6 +320,7 @@ export const Hero = memo(function Hero({
             cost={cost}
             rates={rates}
             primary={primary}
+            secondary={secondary}
             onOpen={onOpen}
           />
         ) : showChips ? (
@@ -346,6 +353,7 @@ export const Hero = memo(function Hero({
           cost={cost}
           rates={rates}
           primary={primary}
+          secondary={secondary}
           onOpen={onOpen}
         />
       ) : (

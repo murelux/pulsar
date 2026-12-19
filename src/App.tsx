@@ -507,6 +507,7 @@ export default function App() {
   )
 
   const primary = settings.primary_currency
+  const secondary = settings.secondary_currency
   const Detail = detailReady ?? LazyDetail
   const notice = settings.notice.trim()
 
@@ -587,6 +588,7 @@ export default function App() {
             cost={settings.show_price && settings.show_cost && sorted.some((n) => n.price > 0)}
             rates={rates}
             primary={primary}
+            secondary={secondary}
           />
         )}
       </div>
@@ -619,6 +621,7 @@ export default function App() {
                     price={settings.show_price}
                     rates={rates}
                     primary={primary}
+                    secondary={secondary}
                     tab={detailTab}
                     onTab={setDetailTab}
                   />
