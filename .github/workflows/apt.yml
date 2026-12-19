@@ -6,7 +6,6 @@ on:
     paths:
       - "agent/**"
       - ".github/workflows/apt.yml"
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
