@@ -8,7 +8,7 @@ import {
   CHART_MARGIN, isDense, PALETTE, pct, Placeholder, RING, Swatch, axisWidth, binaryAxis, useNarrow,
 } from "@/components/detail/chart"
 import { history, type Node } from "@/lib/api"
-import { probeProtocol } from "@/lib/latency"
+import { probeProtocol, stripProbeProtocol } from "@/lib/latency"
 import { convert, remaining, type Rates } from "@/lib/cost"
 import {
   axisTop, bytes, cycle, despike, quarters, rollingMean, cpuName, FOREVER, money, osName, pair,
@@ -494,8 +494,12 @@ export function NodeDetail({ node, historyDays, price, rates, primary, tab: cont
       : pingProto
     : "all"
   const visiblePingSeries = useMemo(
-    () => (effectiveProto === "all" ? pingSeries : pingSeries.filter((s) => s.proto === effectiveProto)),
-    [pingSeries, effectiveProto],
+    () => {
+      const filtered = effectiveProto === "all" ? pingSeries : pingSeries.filter((s) => s.proto === effectiveProto)
+      if (!hasProtoToggle || effectiveProto === "all") return filtered
+      return filtered.map((s) => ({ ...s, name: stripProbeProtocol(s.name) }))
+    },
+    [pingSeries, effectiveProto, hasProtoToggle],
   )
   const probeOrder = useMemo(() => visiblePingSeries.map((s) => s.id), [visiblePingSeries])
 

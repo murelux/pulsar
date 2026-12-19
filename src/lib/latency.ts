@@ -80,3 +80,15 @@ export function probeProtocol(name: string): ProbeProtocol {
   if (/tcp/i.test(name)) return "tcp"
   return "other"
 }
+
+/** Strips redundant TCP/UDP labels from a probe name when a protocol toggle is active. */
+export function stripProbeProtocol(name: string): string {
+  const cleaned = name
+    .replace(/\s*[-_·/]?\s*\b(?:tcp|udp)\b\s*[-_·/]?\s*/gi, " ")
+    .replace(/(?:tcp|udp)/gi, "")
+    .replace(/\s*[-_·/]\s*$/, "")
+    .replace(/^\s*[-_·/]\s*/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+  return cleaned || name
+}

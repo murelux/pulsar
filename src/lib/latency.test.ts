@@ -1,5 +1,5 @@
 // The latency strip's colour and depth, and which probes it shows (latency.ts). Run with `npm test`.
-import { blockTier, pickProbes, probeProtocol, recent } from "./latency.ts"
+import { blockTier, pickProbes, probeProtocol, recent, stripProbeProtocol } from "./latency.ts"
 
 let failed = 0
 function eq(got: unknown, want: unknown, what: string) {
@@ -52,6 +52,11 @@ eq(recent(undefined, end, 120), undefined, "没有样本")
 eq(probeProtocol("电信 TCP"), "tcp", "识别 TCP 探测")
 eq(probeProtocol("联通UDP"), "udp", "识别紧贴中文的 UDP 探测")
 eq(probeProtocol("香港 ICMP"), "other", "未标注协议归为 other")
+
+eq(stripProbeProtocol("电信 TCP"), "电信", "省去后缀 TCP")
+eq(stripProbeProtocol("联通UDP"), "联通", "省去紧贴中文的 UDP")
+eq(stripProbeProtocol("移动 - TCP"), "移动", "省去带分隔符的 TCP")
+eq(stripProbeProtocol("TCP"), "TCP", "仅含协议名时保留原名")
 
 if (failed) {
   console.error(`
