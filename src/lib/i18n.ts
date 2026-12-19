@@ -1372,8 +1372,8 @@ export function carrierText(c: string, t: Strings): string {
   return c
 }
 
-export type I18nCtx = { lang: Lang; t: Strings; currency: PrimaryCurrency }
-const Ctx = createContext<I18nCtx>({ lang: "zh-CN", t: DICT["zh-CN"], currency: "CNY" })
+export type I18nCtx = { lang: Lang; setLang: (lang: Lang) => void; t: Strings; currency: PrimaryCurrency }
+const Ctx = createContext<I18nCtx>({ lang: "zh-CN", setLang: () => {}, t: DICT["zh-CN"], currency: "CNY" })
 
 export function stringsFor(lang: Lang): Strings {
   return DICT[lang]

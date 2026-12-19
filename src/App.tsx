@@ -495,10 +495,11 @@ export default function App() {
   const t = useMemo(() => stringsFor(lang), [lang])
   const primary = currencyForLang(lang)
   const secondary = primary === "USD" ? (settings.primary_currency !== "USD" ? settings.primary_currency : "CNY") : "USD"
-  const i18nValue = useMemo(() => ({ lang, t, currency: primary }), [lang, t, primary])
+  const i18nValue = useMemo(() => ({ lang, setLang: pickLang, t, currency: primary }), [lang, pickLang, t, primary])
 
   if (IS_ADMIN_ROUTE) {
     return (
+      <I18nProvider value={i18nValue}>
       <ErrorBoundary
         fallback={(retry) => (
           <div className="grid min-h-svh place-items-center p-6">
@@ -512,6 +513,7 @@ export default function App() {
           <LazyAdmin />
         </Suspense>
       </ErrorBoundary>
+      </I18nProvider>
     )
   }
 

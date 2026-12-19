@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { BackIcon, CheckIcon } from "@/components/icons"
+import { LangMenu } from "@/components/ThemeMenu"
 import { Card } from "@/components/ui/card"
 import {
   adminCreateNode,
@@ -17,7 +18,9 @@ import {
   type AdminSettings,
   type ProbeRegionConfig,
 } from "@/lib/admin"
+import { adminStrings } from "@/lib/admin-i18n"
 import { trafficBytes } from "@/lib/format"
+import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const INPUT =
@@ -28,11 +31,6 @@ const BTN =
   "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none hover:bg-secondary focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
 const BTN_PRIMARY =
   "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium whitespace-nowrap text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
-
-const PROVIDER_LABELS: Record<"" | "kiwivm", string> = {
-  "": "不启用",
-  kiwivm: "搬瓦工 (KiwiVM)",
-}
 
 type NodeDraft = {
   name: string
@@ -172,6 +170,8 @@ export function AdminPage() {
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSavedRef = useRef<string>("")
   const saveSeqRef = useRef(0)
+  const { lang, setLang } = useI18n()
+  const a = useMemo(() => adminStrings(lang), [lang])
   const busy = busyAction !== null
 
   useEffect(() => {
@@ -267,7 +267,7 @@ export function AdminPage() {
     setCopied({ key, ok })
     if (copyTimer.current) clearTimeout(copyTimer.current)
     copyTimer.current = setTimeout(() => setCopied(null), 2000)
-    flash(ok ? "已复制到剪贴板" : "复制失败，请手动选择复制")
+    flash(ok ? a.copiedOk : a.copiedFail)
   }
 
   const startNew = () => {
@@ -301,11 +301,11 @@ export function AdminPage() {
         setNodes((cur) => [...cur, res.node].sort((a, b) => a.sort - b.sort || a.id - b.id))
         setCopied(null)
         setRevealedToken({ nodeId: res.node.id, nodeName: res.node.name, token: res.token })
-        flash(`已添加节点「${res.node.name}」`)
+        flash(a.nodeAdded(res.node.name))
       } else if (typeof editingId === "number") {
         const updated = await adminUpdateNode(editingId, payload)
         setNodes((cur) => cur.map((n) => (n.id === updated.id ? updated : n)).sort((a, b) => a.sort - b.sort || a.id - b.id))
-        flash(`已保存「${updated.name}」${updated.provider_traffic?.error ? `（同步失败：${updated.provider_traffic.error}）` : ""}`)
+        flash(a.nodeSaved(updated.name, updated.provider_traffic?.error))
       }
       setEditingId(null)
       setDraft(null)
@@ -323,9 +323,9 @@ export function AdminPage() {
       const updated = await adminSyncNodeProvider(n.id)
       setNodes((cur) => cur.map((x) => (x.id === updated.id ? updated : x)))
       if (updated.provider_traffic?.error) {
-        setError(`「${n.name}」流量同步失败：${updated.provider_traffic.error}`)
+        setError(a.syncFailed(n.name, updated.provider_traffic.error))
       } else {
-        flash(`已同步「${updated.name}」账单流量`)
+        flash(a.syncedOk(updated.name))
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -335,7 +335,7 @@ export function AdminPage() {
   }
 
   const removeNode = async (n: AdminNode) => {
-    if (!confirm(`确定删除节点「${n.name}」及其全部历史数据吗？`)) return
+    if (!confirm(a.confirmDeleteNode(n.name))) return
     setBusyAction(`delete:${n.id}`)
     setError("")
     try {
@@ -349,7 +349,7 @@ export function AdminPage() {
         setCopied(null)
         setRevealedToken(null)
       }
-      flash(`已删除「${n.name}」`)
+      flash(a.nodeDeleted(n.name))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -358,7 +358,7 @@ export function AdminPage() {
   }
 
   const rotateToken = async (n: AdminNode) => {
-    if (n.has_token && !confirm(`重新生成「${n.name}」的推送令牌后，旧令牌将立即失效，确定继续吗？`)) return
+    if (n.has_token && !confirm(a.confirmResetToken(n.name))) return
     setBusyAction(`token:${n.id}`)
     setError("")
     try {
@@ -366,7 +366,7 @@ export function AdminPage() {
       setNodes((cur) => cur.map((x) => (x.id === res.node.id ? res.node : x)))
       setCopied(null)
       setRevealedToken({ nodeId: res.node.id, nodeName: res.node.name, token: res.token })
-      flash(`已${n.has_token ? "重置" : "生成"}「${res.node.name}」推送令牌`)
+      flash(a.tokenDone(res.node.name, n.has_token))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -410,7 +410,7 @@ export function AdminPage() {
   }, [settings, loading])
 
   const resetAll = async () => {
-    if (!confirm("将站点设置恢复为默认配置吗？节点实时数据与历史记录会完整保留。")) return
+    if (!confirm(a.confirmResetSettings)) return
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     setBusyAction("resetAll")
     setError("")
@@ -425,7 +425,7 @@ export function AdminPage() {
         // Ignore storage errors.
       }
       await reload()
-      flash("已恢复默认配置")
+      flash(a.settingsResetOk)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -484,7 +484,7 @@ export function AdminPage() {
       >
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <h3 className="min-w-0 flex-1 text-sm font-semibold break-words">
-            「{revealedToken.nodeName}」安装与令牌（令牌仅显示一次）
+            {a.tokenBannerTitle(revealedToken.nodeName)}
           </h3>
           <button
             type="button"
@@ -494,11 +494,11 @@ export function AdminPage() {
               setRevealedToken(null)
             }}
           >
-            关闭
+            {a.close}
           </button>
         </div>
         <p className="text-xs break-words text-muted-foreground">
-          服务器仅保存 SHA-256 哈希，关闭后无法再次查看明文令牌。先复制安装命令在服务器执行，提示输入令牌时点击「复制令牌」粘贴回车即可（隐藏输入，不进命令历史）；已安装节点直接运行同一条命令即可原地升级并保留原令牌。
+          {a.tokenBannerDesc}
         </p>
         <pre className="w-full max-w-full min-w-0 overflow-x-auto rounded-lg border bg-background/80 p-3 font-mono text-xs break-all whitespace-pre-wrap sm:break-normal sm:whitespace-pre">
           {installCmd}
@@ -513,13 +513,13 @@ export function AdminPage() {
               copied.ok ? (
                 <>
                   <CheckIcon className="size-3.5" />
-                  已复制命令
+                  {a.copiedCmd}
                 </>
               ) : (
-                "复制失败"
+                a.copyFailShort
               )
             ) : (
-              "复制安装命令"
+              a.copyInstallCmd
             )}
           </button>
           <button
@@ -534,13 +534,13 @@ export function AdminPage() {
               copied.ok ? (
                 <>
                   <CheckIcon className="size-3.5" />
-                  已复制令牌
+                  {a.copiedToken}
                 </>
               ) : (
-                "复制失败"
+                a.copyFailShort
               )
             ) : (
-              "复制令牌"
+              a.copyToken
             )}
           </button>
         </div>
@@ -569,7 +569,7 @@ export function AdminPage() {
       <div className="flex w-full min-w-0 flex-col gap-4">
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className={LABEL}>
-            <span className="text-muted-foreground">服务商（流量同步）</span>
+            <span className="text-muted-foreground">{a.providerLabel}</span>
             <select
               className={SELECT}
               value={draft.provider}
@@ -581,8 +581,8 @@ export function AdminPage() {
                 })
               }
             >
-              <option value="">不启用（仅采集器统计）</option>
-              <option value="kiwivm">搬瓦工 (KiwiVM)</option>
+              <option value="">{a.providerNone}</option>
+              <option value="kiwivm">{a.providerKiwivm}</option>
             </select>
           </label>
           {isKiwi && (
@@ -593,12 +593,12 @@ export function AdminPage() {
                   className={INPUT}
                   value={draft.provider_veid}
                   onChange={(e) => setDraft({ ...draft, provider_veid: e.target.value })}
-                  placeholder="例如 1991554"
+                  placeholder={a.veidPlaceholder}
                   autoComplete="off"
                 />
               </label>
               <label className={cn(LABEL, "sm:col-span-2")}>
-                <span className="text-muted-foreground">API Key（仅保存在服务端）</span>
+                <span className="text-muted-foreground">{a.apiKeyLabel}</span>
                 <div className="flex min-w-0 gap-2">
                   <input
                     className={cn(INPUT, "flex-1")}
@@ -608,10 +608,10 @@ export function AdminPage() {
                     onChange={(e) => setDraft({ ...draft, provider_api_key: e.target.value })}
                     placeholder={
                       draft.clear_provider_api_key
-                        ? "保存后将清除已存 Key"
+                        ? a.apiKeyWillClear
                         : hasSavedKey
-                          ? "已保存（留空保持不变）"
-                          : "在 KiwiVM Extras → API 查看"
+                          ? a.apiKeySaved
+                          : a.apiKeyHint
                     }
                     autoComplete="new-password"
                   />
@@ -627,7 +627,7 @@ export function AdminPage() {
                         })
                       }
                     >
-                      {draft.clear_provider_api_key ? "撤销清除" : "清除"}
+                      {draft.clear_provider_api_key ? a.undoClear : a.clear}
                     </button>
                   )}
                 </div>
@@ -635,86 +635,86 @@ export function AdminPage() {
             </>
           )}
           <label className={LABEL}>
-            <span className="text-muted-foreground">名称</span>
-            <input className={INPUT} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="例如 Tokyo-1" />
+            <span className="text-muted-foreground">{a.name}</span>
+            <input className={INPUT} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={a.namePlaceholder} />
           </label>
           <label className={LABEL}>
-            <span className="text-muted-foreground">国家代码（ISO-2）</span>
+            <span className="text-muted-foreground">{a.countryCode}</span>
             <input className={INPUT} value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} placeholder="JP / US / DE" maxLength={2} />
           </label>
           <label className={LABEL}>
-            <span className="text-muted-foreground">分组</span>
-            <input className={INPUT} value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="亚太 / 欧洲" />
+            <span className="text-muted-foreground">{a.group}</span>
+            <input className={INPUT} value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder={a.groupPlaceholder} />
           </label>
           <label className={LABEL}>
-            <span className="text-muted-foreground">排序</span>
+            <span className="text-muted-foreground">{a.sort}</span>
             <input className={INPUT} type="number" value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: e.target.value })} />
           </label>
           <label className={LABEL}>
-            <span className="text-muted-foreground">价格</span>
+            <span className="text-muted-foreground">{a.price}</span>
             <input className={INPUT} type="number" step="0.01" min="0" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} />
           </label>
           <label className={LABEL}>
-            <span className="text-muted-foreground">币种</span>
-            <input className={INPUT} value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value })} maxLength={3} placeholder="USD / CNY / GBP / EUR / JPY" />
+            <span className="text-muted-foreground">{a.currency}</span>
+            <input className={INPUT} value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value })} maxLength={3} placeholder="USD / CNY / TWD / JPY / KRW" />
           </label>
           <label className={LABEL}>
-            <span className="text-muted-foreground">计费周期</span>
+            <span className="text-muted-foreground">{a.billingCycle}</span>
             <select className={SELECT} value={draft.billing_cycle} onChange={(e) => setDraft({ ...draft, billing_cycle: e.target.value })}>
-              <option value="monthly">月付</option>
-              <option value="quarterly">季付</option>
-              <option value="semiannual">半年付</option>
-              <option value="yearly">年付</option>
-              <option value="biennial">两年付</option>
-              <option value="triennial">三年付</option>
-              <option value="once">一次性</option>
+              <option value="monthly">{a.cycleMonthly}</option>
+              <option value="quarterly">{a.cycleQuarterly}</option>
+              <option value="semiannual">{a.cycleSemiannual}</option>
+              <option value="yearly">{a.cycleYearly}</option>
+              <option value="biennial">{a.cycleBiennial}</option>
+              <option value="triennial">{a.cycleTriennial}</option>
+              <option value="once">{a.cycleOnce}</option>
             </select>
           </label>
           <label className={LABEL}>
-            <span className="text-muted-foreground">到期日期</span>
+            <span className="text-muted-foreground">{a.expiryDate}</span>
             <input className={INPUT} type="date" value={draft.expires_at} onChange={(e) => setDraft({ ...draft, expires_at: e.target.value })} />
           </label>
           {!isKiwi && (
             <>
               <label className={LABEL}>
-                <span className="text-muted-foreground">月流量限额（GB，0 不限）</span>
+                <span className="text-muted-foreground">{a.monthlyQuotaGb}</span>
                 <input className={INPUT} type="number" min="0" step="any" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
               </label>
               <label className={LABEL}>
-                <span className="text-muted-foreground">流量统计方式</span>
+                <span className="text-muted-foreground">{a.trafficMode}</span>
                 <select className={SELECT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
-                  <option value="sum">双向合计</option>
-                  <option value="max">取大值</option>
-                  <option value="up">仅上行</option>
-                  <option value="down">仅下行</option>
+                  <option value="sum">{a.modeSum}</option>
+                  <option value="max">{a.modeMax}</option>
+                  <option value="up">{a.modeUp}</option>
+                  <option value="down">{a.modeDown}</option>
                 </select>
               </label>
               <label className={LABEL}>
-                <span className="text-muted-foreground">重置日（1-31）</span>
+                <span className="text-muted-foreground">{a.resetDay}</span>
                 <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
               </label>
             </>
           )}
           <label className={LABEL}>
-            <span className="text-muted-foreground">单位进制</span>
+            <span className="text-muted-foreground">{a.unitBase}</span>
             <select className={SELECT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
               <option value="1024">1024 (GiB)</option>
               <option value="1000">1000 (GB)</option>
             </select>
           </label>
           <label className={cn(LABEL, "sm:col-span-2")}>
-            <span className="text-muted-foreground">公开备注</span>
+            <span className="text-muted-foreground">{a.publicRemark}</span>
             <input className={INPUT} value={draft.public_remark} onChange={(e) => setDraft({ ...draft, public_remark: e.target.value })} />
           </label>
           <label className={cn(LABEL, "sm:col-span-2")}>
-            <span className="text-muted-foreground">私有备注（仅后台可见）</span>
+            <span className="text-muted-foreground">{a.privateRemark}</span>
             <input className={INPUT} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} />
           </label>
           {settings && settings.vpc_bindings.length > 0 && (
             <label className={cn(LABEL, "sm:col-span-2")}>
-              <span className="text-muted-foreground">可选 VPC 拉取绑定</span>
+              <span className="text-muted-foreground">{a.vpcBinding}</span>
               <select className={SELECT} value={draft.vpc_binding} onChange={(e) => setDraft({ ...draft, vpc_binding: e.target.value })}>
-                <option value="">不使用（仅推送模式）</option>
+                <option value="">{a.vpcNone}</option>
                 {settings.vpc_bindings.map((b) => (
                   <option key={b} value={b}>{b}</option>
                 ))}
@@ -723,22 +723,25 @@ export function AdminPage() {
           )}
           <label className="flex min-h-9 min-w-0 items-center gap-2 text-xs sm:self-end">
             <input type="checkbox" checked={draft.public} onChange={(e) => setDraft({ ...draft, public: e.target.checked })} />
-            <span>公开显示在状态页</span>
+            <span>{a.showPublic}</span>
           </label>
         </div>
 
         {isKiwi && (
           <div className="min-w-0 space-y-1 text-xs break-words text-muted-foreground">
-            <p>已启用搬瓦工 API 同步：月流量限额、统计方式与重置日由服务端 POST getServiceInfo 每 10 分钟自动覆盖，并乘以计费倍率。</p>
+            <p>{a.kiwivmNote}</p>
             {pt && pt.synced_at > 0 && (
               <p className="tnum text-foreground/80">
-                已同步：{trafficBytes(pt.used, base)} / {trafficBytes(pt.limit, base)}
-                {pt.multiplier !== 1 ? ` · 倍率 ${pt.multiplier}x` : ""}
-                {pt.next_reset > 0 ? ` · 下次重置 ${formatUnixDate(pt.next_reset)}` : ""}
-                {` · 更新于 ${formatUnix(pt.synced_at)}`}
+                {a.syncedSummary(
+                  trafficBytes(pt.used, base),
+                  trafficBytes(pt.limit, base),
+                  pt.multiplier,
+                  pt.next_reset > 0 ? formatUnixDate(pt.next_reset) : "",
+                  formatUnix(pt.synced_at),
+                )}
               </p>
             )}
-            {pt?.error && <p className="text-hot">同步错误：{pt.error}</p>}
+            {pt?.error && <p className="text-hot">{a.syncErrorPrefix}{pt.error}</p>}
           </div>
         )}
 
@@ -746,7 +749,7 @@ export function AdminPage() {
 
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t pt-3">
           <div className="min-w-0 text-xs text-muted-foreground">
-            {node && (node.has_token ? "已配置推送令牌（仅存 SHA-256 哈希）" : "尚未生成推送令牌")}
+            {node && (node.has_token ? a.tokenConfigured : a.tokenMissing)}
           </div>
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
             {node && canManualSync && (
@@ -755,34 +758,34 @@ export function AdminPage() {
                 className={BTN}
                 onClick={() => void syncProvider(node)}
                 disabled={busy || providerDirty}
-                title={providerDirty ? "凭据已修改，请先保存节点后再同步" : undefined}
+                title={providerDirty ? a.saveBeforeSyncTip : undefined}
               >
-                {busyAction === `sync:${node.id}` ? "同步中…" : providerDirty ? "请先保存" : "立即同步"}
+                {busyAction === `sync:${node.id}` ? a.syncing : providerDirty ? a.saveFirst : a.syncNow}
               </button>
             )}
             {node && (
               <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
-                取消
+                {a.cancel}
               </button>
             )}
             {node && (
               <button type="button" className={BTN} onClick={() => void rotateToken(node)} disabled={busy}>
                 {busyAction === `token:${node.id}`
                   ? node.has_token
-                    ? "重置中…"
-                    : "生成中…"
+                    ? a.resetting
+                    : a.generating
                   : node.has_token
-                    ? "重置令牌"
-                    : "生成令牌"}
+                    ? a.resetToken
+                    : a.generateToken}
               </button>
             )}
             {!node && (
               <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
-                取消
+                {a.cancel}
               </button>
             )}
             <button type="button" className={BTN_PRIMARY} onClick={() => void saveNode()} disabled={busy}>
-              {busyAction === (node ? `saving:${node.id}` : "saving:new") ? "保存中…" : "保存节点"}
+              {busyAction === (node ? `saving:${node.id}` : "saving:new") ? a.saving : a.saveNode}
             </button>
           </div>
         </div>
@@ -798,12 +801,13 @@ export function AdminPage() {
       <header className="flex min-w-0 flex-wrap items-center gap-3 border-b pb-4">
         <a href="/" className={BTN}>
           <BackIcon className="size-4" />
-          返回状态页
+          {a.backToStatus}
         </a>
-        <h1 className="mr-auto min-w-0 text-lg font-semibold">Pulsar 管理后台</h1>
+        <h1 className="mr-auto min-w-0 text-lg font-semibold">{a.title}</h1>
         {email && <span className="max-w-full min-w-0 truncate text-xs text-muted-foreground sm:max-w-[260px]">{email}</span>}
+        <LangMenu choice={lang} onPick={setLang} />
         <a href="/cdn-cgi/access/logout" className={BTN}>
-          退出登录
+          {a.signOut}
         </a>
       </header>
 
@@ -821,34 +825,34 @@ export function AdminPage() {
       {topBannerVisible && renderTokenBanner(false)}
 
       {loading ? (
-        <p className="py-12 text-center text-sm text-muted-foreground">加载中…</p>
+        <p className="py-12 text-center text-sm text-muted-foreground">{a.loading}</p>
       ) : (
         <>
           {settings && (
             <section className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-base font-semibold">全局配置</h2>
+                  <h2 className="text-base font-semibold">{a.globalConfig}</h2>
                   {saveState !== "idle" && (
                     <span className={cn("text-xs", saveState === "error" ? "text-hot" : "text-muted-foreground")}>
-                      {saveState === "saving" ? "保存中…" : saveState === "saved" ? "已自动保存" : "自动保存失败"}
+                      {saveState === "saving" ? a.saving : saveState === "saved" ? a.autoSaved : a.autoSaveFailed}
                     </span>
                   )}
                 </div>
                 <button type="button" className={BTN} onClick={() => void resetAll()} disabled={busy}>
-                  {busyAction === "resetAll" ? "恢复中…" : "恢复默认"}
+                  {busyAction === "resetAll" ? a.resettingDefaults : a.resetDefaults}
                 </button>
               </div>
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="space-y-3">
-                  <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">站点与页面显示</p>
+                  <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{a.sectionDisplay}</p>
                   <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <label className={LABEL}>
-                      <span className="text-muted-foreground">站点名称</span>
+                      <span className="text-muted-foreground">{a.siteName}</span>
                       <input className={INPUT} value={settings.site_name} onChange={(e) => setSettings({ ...settings, site_name: e.target.value })} />
                     </label>
                     <label className={LABEL}>
-                      <span className="text-muted-foreground">默认场景</span>
+                      <span className="text-muted-foreground">{a.defaultScene}</span>
                       <select
                         className={SELECT}
                         value={settings.theme_config.scene}
@@ -859,15 +863,15 @@ export function AdminPage() {
                           })
                         }
                       >
-                        <option value="wraith">幽灵</option>
-                        <option value="pond">锦鲤</option>
-                        <option value="bamboo">墨竹</option>
-                        <option value="plum">红梅</option>
-                        <option value="pine">苍松</option>
+                        <option value="wraith">{a.sceneWraith}</option>
+                        <option value="pond">{a.scenePond}</option>
+                        <option value="bamboo">{a.sceneBamboo}</option>
+                        <option value="plum">{a.scenePlum}</option>
+                        <option value="pine">{a.scenePine}</option>
                       </select>
                     </label>
                     <label className={LABEL}>
-                      <span className="text-muted-foreground">主要货币</span>
+                      <span className="text-muted-foreground">{a.primaryCurrency}</span>
                       <select
                         className={SELECT}
                         value={settings.theme_config.primary_currency}
@@ -883,17 +887,17 @@ export function AdminPage() {
                           })
                         }}
                       >
-                        <option value="CNY">CNY 人民币</option>
-                        <option value="USD">USD 美元</option>
-                        <option value="TWD">TWD 新台币</option>
-                        <option value="GBP">GBP 英镑</option>
-                        <option value="EUR">EUR 欧元</option>
-                        <option value="JPY">JPY 日元</option>
-                        <option value="KRW">KRW 韩元</option>
+                        <option value="CNY">{a.currCNY}</option>
+                        <option value="USD">{a.currUSD}</option>
+                        <option value="TWD">{a.currTWD}</option>
+                        <option value="GBP">{a.currGBP}</option>
+                        <option value="EUR">{a.currEUR}</option>
+                        <option value="JPY">{a.currJPY}</option>
+                        <option value="KRW">{a.currKRW}</option>
                       </select>
                     </label>
                     <label className={LABEL}>
-                      <span className="text-muted-foreground">对比货币</span>
+                      <span className="text-muted-foreground">{a.secondaryCurrency}</span>
                       <select
                         className={SELECT}
                         value={settings.theme_config.secondary_currency}
@@ -909,17 +913,17 @@ export function AdminPage() {
                           })
                         }}
                       >
-                        <option value="CNY">CNY 人民币</option>
-                        <option value="USD">USD 美元</option>
-                        <option value="TWD">TWD 新台币</option>
-                        <option value="GBP">GBP 英镑</option>
-                        <option value="EUR">EUR 欧元</option>
-                        <option value="JPY">JPY 日元</option>
-                        <option value="KRW">KRW 韩元</option>
+                        <option value="CNY">{a.currCNY}</option>
+                        <option value="USD">{a.currUSD}</option>
+                        <option value="TWD">{a.currTWD}</option>
+                        <option value="GBP">{a.currGBP}</option>
+                        <option value="EUR">{a.currEUR}</option>
+                        <option value="JPY">{a.currJPY}</option>
+                        <option value="KRW">{a.currKRW}</option>
                       </select>
                     </label>
                     <label className={cn(LABEL, "sm:col-span-2 lg:col-span-4")}>
-                      <span className="text-muted-foreground">页首公告</span>
+                      <span className="text-muted-foreground">{a.notice}</span>
                       <textarea
                         className={cn(INPUT, "h-16 py-2")}
                         value={settings.theme_config.notice}
@@ -927,7 +931,7 @@ export function AdminPage() {
                       />
                     </label>
                     <label className={cn(LABEL, "sm:col-span-2 lg:col-span-4")}>
-                      <span className="text-muted-foreground">页脚文字</span>
+                      <span className="text-muted-foreground">{a.footer}</span>
                       <input
                         className={INPUT}
                         value={settings.theme_config.footer}
@@ -938,13 +942,13 @@ export function AdminPage() {
                   <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
                     {(
                       [
-                        ["show_summary", "显示总览"],
-                        ["show_globe", "显示地区筛选"],
-                        ["show_toolbar", "显示搜索排序"],
-                        ["show_price", "显示价格"],
-                        ["show_cost", "显示支出统计"],
-                        ["live_rates", "实时汇率"],
-                        ["show_ping", "显示网络延迟"],
+                        ["show_summary", a.optShowSummary],
+                        ["show_globe", a.optShowRegions],
+                        ["show_toolbar", a.optShowToolbar],
+                        ["show_price", a.optShowPrice],
+                        ["show_cost", a.optShowCost],
+                        ["live_rates", a.optLiveRates],
+                        ["show_ping", a.optShowPing],
                       ] as const
                     ).map(([key, label]) => (
                       <label key={key} className="flex min-h-8 items-center gap-1.5">
@@ -965,10 +969,10 @@ export function AdminPage() {
                 </div>
 
                 <div className="space-y-3 border-t pt-4">
-                  <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">场景与外观</p>
+                  <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{a.sectionScene}</p>
                   <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <label className={LABEL}>
-                      <span className="text-muted-foreground">锦鲤数量</span>
+                      <span className="text-muted-foreground">{a.koiCount}</span>
                       <select
                         className={SELECT}
                         value={settings.theme_config.pond_fish}
@@ -979,13 +983,13 @@ export function AdminPage() {
                           })
                         }
                       >
-                        <option value="auto">自动</option>
-                        <option value="few">稀疏</option>
-                        <option value="many">繁密</option>
+                        <option value="auto">{a.koiAuto}</option>
+                        <option value="few">{a.koiFew}</option>
+                        <option value="many">{a.koiMany}</option>
                       </select>
                     </label>
                     <label className={LABEL}>
-                      <span className="text-muted-foreground">竹影疏密</span>
+                      <span className="text-muted-foreground">{a.bambooDensity}</span>
                       <select
                         className={SELECT}
                         value={settings.theme_config.bamboo_density}
@@ -996,16 +1000,16 @@ export function AdminPage() {
                           })
                         }
                       >
-                        <option value="sparse">疏朗</option>
-                        <option value="medium">适中</option>
-                        <option value="lush">繁茂</option>
+                        <option value="sparse">{a.bambooSparse}</option>
+                        <option value="medium">{a.bambooMedium}</option>
+                        <option value="lush">{a.bambooLush}</option>
                       </select>
                     </label>
                     <div className="flex flex-wrap items-end gap-x-5 gap-y-2 text-xs">
                       {(
                         [
-                          ["pond", "启用背景场景"],
-                          ["pond_feed", "锦鲤点击投喂"],
+                          ["pond", a.optEnableScene],
+                          ["pond_feed", a.optKoiFeed],
                         ] as const
                       ).map(([key, label]) => (
                         <label key={key} className="flex min-h-9 items-center gap-1.5">
@@ -1031,18 +1035,18 @@ export function AdminPage() {
 
           <section className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-semibold">服务器（{nodes.length}）</h2>
+              <h2 className="text-base font-semibold">{a.serversHeading(nodes.length)}</h2>
               <button type="button" className={BTN_PRIMARY} onClick={startNew} disabled={busy}>
-                新增节点
+                {a.addNode}
               </button>
             </div>
 
             {editingId === "new" && draft && (
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">新增节点</h3>
+                  <h3 className="text-sm font-semibold">{a.addNode}</h3>
                   <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
-                    取消
+                    {a.cancel}
                   </button>
                 </div>
                 {renderNodeFields(null)}
@@ -1052,7 +1056,7 @@ export function AdminPage() {
             <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
               {nodes.length === 0 ? (
                 <Card className="w-full min-w-0 justify-center bg-card p-6 text-center text-sm text-muted-foreground md:col-span-2">
-                  暂无节点。点击右上角「新增节点」生成专属安装命令。
+                  {a.noNodesYet}
                 </Card>
               ) : (
                 nodes.map((n) => {
@@ -1068,25 +1072,25 @@ export function AdminPage() {
                             {n.group && <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px]">{n.group}</span>}
                             {n.provider && (
                               <span className="rounded border border-border/80 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                                {PROVIDER_LABELS[n.provider] ?? n.provider}
+                                {n.provider === "kiwivm" ? a.providerKiwivm : n.provider}
                               </span>
                             )}
-                            {!n.public && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">隐藏</span>}
+                            {!n.public && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">{a.hiddenBadge}</span>}
                             {n.vpc_binding && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">{n.vpc_binding}</span>}
                           </div>
                           <p className="text-xs break-words text-muted-foreground">
-                            #{n.id} · {n.price > 0 ? `${n.price} ${n.currency}/${n.billing_cycle}` : "未填价格"}
-                            {n.expires_at ? ` · 到期 ${n.expires_at}` : ""}
-                            {n.has_token ? " · 已配置推送令牌" : ""}
-                            {n.provider_traffic?.error ? " · 流量同步失败" : ""}
+                            #{n.id} · {n.price > 0 ? `${n.price} ${n.currency}/${n.billing_cycle}` : a.noPrice}
+                            {n.expires_at ? ` · ${a.expiryTag(n.expires_at)}` : ""}
+                            {n.has_token ? ` · ${a.hasTokenTag}` : ""}
+                            {n.provider_traffic?.error ? ` · ${a.syncFailTag}` : ""}
                           </p>
                         </div>
                         <div className="flex shrink-0 flex-wrap gap-2">
                           <button type="button" className={BTN} aria-expanded={isEditing} onClick={() => startEdit(n)} disabled={busy}>
-                            {isEditing ? "收起" : "编辑"}
+                            {isEditing ? a.collapse : a.edit}
                           </button>
                           <button type="button" className={cn(BTN, "text-hot hover:border-hot/40")} onClick={() => void removeNode(n)} disabled={busy}>
-                            {busyAction === `delete:${n.id}` ? "删除中…" : "删除"}
+                            {busyAction === `delete:${n.id}` ? a.deleting : a.del}
                           </button>
                         </div>
                       </div>
@@ -1103,11 +1107,11 @@ export function AdminPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="text-base font-semibold">
-                    探测地区（{settings.probe_config.regions.length} 个 · {countConfiguredProbes(settings.probe_config.regions)} / 48 条 TCP）
+                    {a.probeRegionsHeading(settings.probe_config.regions.length, countConfiguredProbes(settings.probe_config.regions))}
                   </h2>
                   {saveState !== "idle" && (
                     <span className={cn("text-xs", saveState === "error" ? "text-hot" : "text-muted-foreground")}>
-                      {saveState === "saving" ? "保存中…" : saveState === "saved" ? "已自动保存" : "自动保存失败"}
+                      {saveState === "saving" ? a.saving : saveState === "saved" ? a.autoSaved : a.autoSaveFailed}
                     </span>
                   )}
                 </div>
@@ -1117,13 +1121,13 @@ export function AdminPage() {
                   onClick={addProbeRegion}
                   disabled={busy || settings.probe_config.regions.length >= 24}
                 >
-                  新增地区
+                  {a.addRegion}
                 </button>
               </div>
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <label className={LABEL}>
-                    <span className="text-muted-foreground">上报间隔（秒，1-300）</span>
+                    <span className="text-muted-foreground">{a.reportInterval}</span>
                     <input
                       className={INPUT}
                       type="number"
@@ -1142,7 +1146,7 @@ export function AdminPage() {
                     />
                   </label>
                   <label className={LABEL}>
-                    <span className="text-muted-foreground">探测间隔（秒，5-300）</span>
+                    <span className="text-muted-foreground">{a.probeInterval}</span>
                     <input
                       className={INPUT}
                       type="number"
@@ -1161,7 +1165,7 @@ export function AdminPage() {
                     />
                   </label>
                   <label className={LABEL}>
-                    <span className="text-muted-foreground">探测超时（毫秒，200-10000）</span>
+                    <span className="text-muted-foreground">{a.probeTimeout}</span>
                     <input
                       className={INPUT}
                       type="number"
@@ -1180,7 +1184,7 @@ export function AdminPage() {
                     />
                   </label>
                   <label className={LABEL}>
-                    <span className="text-muted-foreground">延迟色块范围</span>
+                    <span className="text-muted-foreground">{a.pingRange}</span>
                     <select
                       className={SELECT}
                       value={settings.theme_config.ping_hours}
@@ -1191,19 +1195,19 @@ export function AdminPage() {
                         })
                       }
                     >
-                      <option value="1">最近 1 小时</option>
-                      <option value="6">最近 6 小时</option>
-                      <option value="24">最近 24 小时</option>
+                      <option value="1">{a.rangeHours(1)}</option>
+                      <option value="6">{a.rangeHours(6)}</option>
+                      <option value="24">{a.rangeHours(24)}</option>
                     </select>
                   </label>
                 </div>
                 <p className="min-w-0 text-xs break-words text-muted-foreground">
-                  修改后自动保存；仅 TCP 握手探测（采集器 v1.2.2+ 自动热更新上报与探测间隔，留空自动跳过）。
+                  {a.probeRegionsHint}
                 </p>
 
                 {settings.probe_config.regions.length === 0 ? (
                   <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-                    暂无探测地区，点击「新增地区」添加。
+                    {a.noProbeRegions}
                   </p>
                 ) : (
                   <div className="grid min-w-0 gap-2.5">
@@ -1213,17 +1217,17 @@ export function AdminPage() {
                         className="grid min-w-0 grid-cols-1 items-end gap-2.5 rounded-lg border border-border/70 bg-background/40 p-3 sm:grid-cols-[8.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
                       >
                         <label className={LABEL}>
-                          <span className="text-muted-foreground">地区</span>
+                          <span className="text-muted-foreground">{a.region}</span>
                           <input
                             className={INPUT}
                             value={r.region}
                             onChange={(e) => updateProbeRegion(idx, { region: e.target.value })}
-                            placeholder="北京"
+                            placeholder={a.regionPlaceholder}
                             maxLength={16}
                           />
                         </label>
                         <label className={LABEL}>
-                          <span className="text-muted-foreground">电信 TCP</span>
+                          <span className="text-muted-foreground">{a.ctTcp}</span>
                           <input
                             className={INPUT}
                             value={r.ct_tcp}
@@ -1232,7 +1236,7 @@ export function AdminPage() {
                           />
                         </label>
                         <label className={LABEL}>
-                          <span className="text-muted-foreground">联通 TCP</span>
+                          <span className="text-muted-foreground">{a.cuTcp}</span>
                           <input
                             className={INPUT}
                             value={r.cu_tcp}
@@ -1241,7 +1245,7 @@ export function AdminPage() {
                           />
                         </label>
                         <label className={LABEL}>
-                          <span className="text-muted-foreground">移动 TCP</span>
+                          <span className="text-muted-foreground">{a.cmTcp}</span>
                           <input
                             className={INPUT}
                             value={r.cm_tcp}
@@ -1255,7 +1259,7 @@ export function AdminPage() {
                           onClick={() => removeProbeRegion(idx)}
                           disabled={busy}
                         >
-                          删除
+                          {a.del}
                         </button>
                       </div>
                     ))}
