@@ -1,5 +1,5 @@
 /**
- * Pulls read-only host metrics and 3-carrier TCP/UDP probe samples from each
+ * Pulls read-only host metrics and 3-carrier TCP probe samples from each
  * server's loopback `pulsar-agent` through its Cloudflare VPC Service binding.
  */
 

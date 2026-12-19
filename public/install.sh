@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Pulsar collector & 3-carrier TCP/UDP probe installer.
+# Pulsar collector & 3-carrier TCP probe installer.
 # Supports two modes:
 #   - Push mode (default when a token is provided): pushes metrics outbound
 #     every second over HTTPS to POST <origin>/api/report. No Tunnel/VPC needed.

@@ -256,7 +256,7 @@ export function useFleetPingSummary(ids: number[], active: boolean): CarrierSumm
 export type ProbeLine = {
   id: number
   name: string
-  /** Homepage short label, e.g. "北京 TCP" or "深圳 UDP". */
+  /** Homepage short label, e.g. "北京 TCP". */
   label: string
   /** Latest round trip in ms, null for a timeout, undefined when no samples exist in the window. */
   latest: number | null | undefined

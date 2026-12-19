@@ -103,7 +103,7 @@ function compactInt(n: number): string {
  *  - Middle: three-carrier median latency weather strip (reusing CardPing's
  *    shared cache, falling back gracefully to live TCP/UDP/process vitals)
  *  - Bottom: top 4 busiest online nodes with ink bars, clickable to open detail
- *  - Colophon: pixel-aligned with InkMap (`mt-1.5 h-5`) for 0px toggle jitter
+ *  - Colophon: quiet footer line (`mt-1.5 h-5`) for 0px toggle jitter
  */
 export const PineStatus = memo(function PineStatus({
   nodes,
@@ -298,7 +298,7 @@ export const PineStatus = memo(function PineStatus({
         </div>
       </div>
 
-      {/* Quiet antique colophon aligned pixel-for-pixel with InkMap */}
+      {/* Quiet antique colophon */}
       <div data-ink-dim="" className="mt-1.5 flex h-5 w-full max-w-[39rem] items-center justify-end gap-3 px-2 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span className="ink-seal text-[10px]" aria-hidden>松</span>

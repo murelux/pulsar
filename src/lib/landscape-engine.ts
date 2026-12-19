@@ -595,7 +595,7 @@ export function mountLandscape(canvas: HTMLCanvasElement, opts: BambooOptions): 
     drawBud(urx - 154 * s, ury + 34 * s, 2.5 * s, 2.7, 0.66, true)
 
     // ─── 4. Center-Top Moon-Crossing Pale Plum Bough (疏影横斜 · 拂月暗香) ───
-    // Sweeps gently into the open sky between the left ledger and the InkMap,
+    // Sweeps gently into the open sky beside the left ledger,
     // grazing the pale moon in dark mode like a classic Song-dynasty scroll.
     const cmx = W * 0.41
     const cmy = -12
