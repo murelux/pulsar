@@ -141,7 +141,11 @@ export function AdminPage() {
   const [notice, setNotice] = useState("")
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [reportDraft, setReportDraft] = useState("15")
+  const [offlineDraft, setOfflineDraft] = useState("180")
+  const [offlineTip, setOfflineTip] = useState("")
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const offlineTipTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSavedRef = useRef<string>("")
@@ -153,6 +157,7 @@ export function AdminPage() {
   useEffect(() => {
     return () => {
       if (noticeTimer.current) clearTimeout(noticeTimer.current)
+      if (offlineTipTimer.current) clearTimeout(offlineTipTimer.current)
       if (copyTimer.current) clearTimeout(copyTimer.current)
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     }
@@ -162,6 +167,7 @@ export function AdminPage() {
     JSON.stringify({
       site_name: cfg.site_name,
       history_days: cfg.history_days,
+      offline_after_seconds: cfg.offline_after_seconds,
       theme_config: cfg.theme_config,
       probe_config: cfg.probe_config,
     })
@@ -176,6 +182,8 @@ export function AdminPage() {
       lastSavedRef.current = settingsSnapshot(cfg)
       setSaveState("idle")
       setSettings(cfg)
+      setReportDraft(String(cfg.probe_config.report_interval_seconds))
+      setOfflineDraft(String(cfg.offline_after_seconds))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -193,6 +201,8 @@ export function AdminPage() {
         lastSavedRef.current = settingsSnapshot(cfg)
         setSaveState("idle")
         setSettings(cfg)
+        setReportDraft(String(cfg.probe_config.report_interval_seconds))
+        setOfflineDraft(String(cfg.offline_after_seconds))
       })
       .catch((e: unknown) => {
         if (!active) return
@@ -206,12 +216,20 @@ export function AdminPage() {
     }
   }, [])
 
-  const flash = (msg: string) => {
+  const showOfflineTip = (msg: string) => {
+    setOfflineTip(msg)
+    if (offlineTipTimer.current) clearTimeout(offlineTipTimer.current)
+    offlineTipTimer.current = setTimeout(() => {
+      setOfflineTip((cur) => (cur === msg ? "" : cur))
+    }, 8000)
+  }
+
+  const flash = (msg: string, durationMs = 3500) => {
     setNotice(msg)
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
     noticeTimer.current = setTimeout(() => {
       setNotice((cur) => (cur === msg ? "" : cur))
-    }, 3500)
+    }, durationMs)
   }
 
   const copyText = async (text: string, key: "cmd" | "token") => {
@@ -353,10 +371,15 @@ export function AdminPage() {
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     autoSaveTimer.current = setTimeout(() => {
       const seq = ++saveSeqRef.current
+      const requestedOffline = settings.offline_after_seconds
+      const reportSec = settings.probe_config.report_interval_seconds
+      const needsOfflineAdjust = requestedOffline <= reportSec
+      const effectiveOffline = needsOfflineAdjust ? Math.min(86400, reportSec + 3600) : requestedOffline
       setSaveState("saving")
       void adminUpdateSettings({
         site_name: settings.site_name,
         history_days: settings.history_days,
+        offline_after_seconds: effectiveOffline,
         theme_config: settings.theme_config,
         probe_config: settings.probe_config,
       })
@@ -364,6 +387,13 @@ export function AdminPage() {
           if (seq !== saveSeqRef.current) return
           lastSavedRef.current = settingsSnapshot(saved)
           setSaveState("saved")
+          if (needsOfflineAdjust || saved.offline_after_seconds !== requestedOffline) {
+            setSettings((cur) => (cur ? { ...cur, offline_after_seconds: saved.offline_after_seconds } : cur))
+            setOfflineDraft(String(saved.offline_after_seconds))
+            const tip = a.offlineThresholdAdjusted(saved.probe_config.report_interval_seconds, saved.offline_after_seconds)
+            showOfflineTip(tip)
+            flash(tip, 6000)
+          }
           try {
             localStorage.removeItem("pulsar:config")
           } catch {
@@ -379,7 +409,7 @@ export function AdminPage() {
     return () => {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
     }
-  }, [settings, loading])
+  }, [settings, loading, a])
 
   const resetAll = async () => {
     if (!confirm(a.confirmResetSettings)) return
@@ -391,6 +421,8 @@ export function AdminPage() {
       lastSavedRef.current = settingsSnapshot(saved)
       setSaveState("idle")
       setSettings(saved)
+      setReportDraft(String(saved.probe_config.report_interval_seconds))
+      setOfflineDraft(String(saved.offline_after_seconds))
       try {
         localStorage.removeItem("pulsar:config")
       } catch {
@@ -523,6 +555,7 @@ export function AdminPage() {
     if (!draft) return null
     const base = draft.traffic_base === "1000" ? 1000 : 1024
     const pt = node?.provider_traffic
+    const hasAgentTraffic = Boolean(pt && pt.synced_at > 0)
 
     return (
       <div className="flex w-full min-w-0 flex-col gap-4">
@@ -567,23 +600,27 @@ export function AdminPage() {
             <span className="text-muted-foreground">{a.expiryDate}</span>
             <input className={INPUT} type="date" value={draft.expires_at} onChange={(e) => setDraft({ ...draft, expires_at: e.target.value })} />
           </label>
-          <label className={LABEL}>
-            <span className="text-muted-foreground">{a.monthlyQuotaGb}</span>
-            <input className={INPUT} type="number" min="0" step="any" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
-          </label>
-          <label className={LABEL}>
-            <span className="text-muted-foreground">{a.trafficMode}</span>
-            <select className={SELECT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
-              <option value="sum">{a.modeSum}</option>
-              <option value="max">{a.modeMax}</option>
-              <option value="up">{a.modeUp}</option>
-              <option value="down">{a.modeDown}</option>
-            </select>
-          </label>
-          <label className={LABEL}>
-            <span className="text-muted-foreground">{a.resetDay}</span>
-            <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
-          </label>
+          {!hasAgentTraffic && (
+            <>
+              <label className={LABEL}>
+                <span className="text-muted-foreground">{a.monthlyQuotaGb}</span>
+                <input className={INPUT} type="number" min="0" step="any" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
+              </label>
+              <label className={LABEL}>
+                <span className="text-muted-foreground">{a.trafficMode}</span>
+                <select className={SELECT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
+                  <option value="sum">{a.modeSum}</option>
+                  <option value="max">{a.modeMax}</option>
+                  <option value="up">{a.modeUp}</option>
+                  <option value="down">{a.modeDown}</option>
+                </select>
+              </label>
+              <label className={LABEL}>
+                <span className="text-muted-foreground">{a.resetDay}</span>
+                <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
+              </label>
+            </>
+          )}
           <label className={LABEL}>
             <span className="text-muted-foreground">{a.unitBase}</span>
             <select className={SELECT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
@@ -956,7 +993,7 @@ export function AdminPage() {
                 </button>
               </div>
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
-                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <label className={LABEL}>
                     <span className="text-muted-foreground">{a.reportInterval}</span>
                     <input
@@ -964,16 +1001,69 @@ export function AdminPage() {
                       type="number"
                       min="1"
                       max="300"
-                      value={settings.probe_config.report_interval_seconds}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          probe_config: {
-                            ...settings.probe_config,
-                            report_interval_seconds: Math.max(1, Math.min(300, Number(e.target.value) || 15)),
-                          },
-                        })
-                      }
+                      value={reportDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        setReportDraft(raw)
+                        const n = Number(raw)
+                        if (raw.trim() !== "" && Number.isFinite(n) && n >= 1) {
+                          const clamped = Math.max(1, Math.min(300, Math.floor(n)))
+                          setSettings({
+                            ...settings,
+                            probe_config: {
+                              ...settings.probe_config,
+                              report_interval_seconds: clamped,
+                            },
+                          })
+                        }
+                      }}
+                      onBlur={() => {
+                        const n = Number(reportDraft)
+                        const clamped = Number.isFinite(n) && reportDraft.trim() !== "" ? Math.max(1, Math.min(300, Math.floor(n))) : 15
+                        setReportDraft(String(clamped))
+                        if (clamped !== settings.probe_config.report_interval_seconds) {
+                          setSettings({
+                            ...settings,
+                            probe_config: {
+                              ...settings.probe_config,
+                              report_interval_seconds: clamped,
+                            },
+                          })
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className={LABEL}>
+                    <span className="text-muted-foreground">{a.offlineThreshold}</span>
+                    <input
+                      className={INPUT}
+                      type="number"
+                      min="10"
+                      max="86400"
+                      value={offlineDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        setOfflineDraft(raw)
+                        const n = Number(raw)
+                        if (raw.trim() !== "" && Number.isFinite(n) && n >= 10) {
+                          const clamped = Math.max(10, Math.min(86400, Math.floor(n)))
+                          setSettings({
+                            ...settings,
+                            offline_after_seconds: clamped,
+                          })
+                        }
+                      }}
+                      onBlur={() => {
+                        const n = Number(offlineDraft)
+                        const clamped = Number.isFinite(n) && offlineDraft.trim() !== "" ? Math.max(10, Math.min(86400, Math.floor(n))) : 180
+                        setOfflineDraft(String(clamped))
+                        if (clamped !== settings.offline_after_seconds) {
+                          setSettings({
+                            ...settings,
+                            offline_after_seconds: clamped,
+                          })
+                        }
+                      }}
                     />
                   </label>
                   <label className={LABEL}>
@@ -1035,6 +1125,14 @@ export function AdminPage() {
                 <p className="min-w-0 text-xs break-words text-muted-foreground">
                   {a.probeRegionsHint}
                 </p>
+                {offlineTip && (
+                  <div
+                    role="status"
+                    className="min-w-0 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs break-words text-warn"
+                  >
+                    {offlineTip}
+                  </div>
+                )}
 
                 {settings.probe_config.regions.length === 0 ? (
                   <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">

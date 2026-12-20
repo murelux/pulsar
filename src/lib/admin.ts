@@ -117,6 +117,7 @@ export type AdminSettings = {
   site_name: string
   public_page: boolean
   history_days: number
+  offline_after_seconds: number
   theme_config: {
     notice: string
     footer: string

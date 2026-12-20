@@ -15,7 +15,10 @@ export type ProviderTraffic = {
   error?: string
 }
 
-const OFFLINE_AFTER_SECONDS = 180
+export const DEFAULT_OFFLINE_AFTER_SECONDS = 180
+export const MIN_OFFLINE_AFTER_SECONDS = 10
+export const MAX_OFFLINE_AFTER_SECONDS = 86_400
+export const OFFLINE_AUTO_ADJUST_OFFSET_SECONDS = 3_600
 export const MINUTE_RETENTION_SECONDS = 7 * 86_400
 export const HOUR_RETENTION_SECONDS = 30 * 86_400
 export const MAX_BODY_BYTES = 64 * 1024
@@ -101,8 +104,28 @@ export type SiteSettings = {
   site_name: string
   public_page: boolean
   history_days: number
+  offline_after_seconds: number
   theme_config: ThemeConfig
   probe_config: ProbeConfig
+}
+
+export function resolveOfflineAfterSeconds(
+  rawOffline: unknown,
+  reportIntervalSeconds: number,
+  fallback = DEFAULT_OFFLINE_AFTER_SECONDS,
+): { value: number; adjusted: boolean } {
+  const safeReport = Math.min(300, Math.max(1, Math.floor(Number.isFinite(reportIntervalSeconds) ? reportIntervalSeconds : 15)))
+  const base =
+    typeof rawOffline === "number" && Number.isFinite(rawOffline)
+      ? Math.min(MAX_OFFLINE_AFTER_SECONDS, Math.max(MIN_OFFLINE_AFTER_SECONDS, Math.floor(rawOffline)))
+      : Math.min(MAX_OFFLINE_AFTER_SECONDS, Math.max(MIN_OFFLINE_AFTER_SECONDS, Math.floor(fallback)))
+  if (base <= safeReport) {
+    return {
+      value: Math.min(MAX_OFFLINE_AFTER_SECONDS, safeReport + OFFLINE_AUTO_ADJUST_OFFSET_SECONDS),
+      adjusted: true,
+    }
+  }
+  return { value: base, adjusted: false }
 }
 
 const MAX_PROBE_TARGETS = 48
@@ -400,8 +423,13 @@ export function formatMonthStart(monthKey: string | undefined, resetDay: number)
 }
 
 /** Projects an internal node record into the payload shape expected by the Pulsar frontend. */
-export function serializeNode(node: NodeRecord, admin: boolean, nowSec = Math.floor(Date.now() / 1000)) {
-  const online = node.last_seen > 0 && nowSec - node.last_seen <= OFFLINE_AFTER_SECONDS
+export function serializeNode(
+  node: NodeRecord,
+  admin: boolean,
+  nowSec = Math.floor(Date.now() / 1000),
+  offlineAfterSeconds = DEFAULT_OFFLINE_AFTER_SECONDS,
+) {
+  const online = node.last_seen > 0 && nowSec - node.last_seen <= offlineAfterSeconds
   const lastSeenAgo = node.last_seen > 0 ? Math.max(0, nowSec - node.last_seen) : null
   const m = node.metrics
   const monthRx = m?.month_rx ?? node.counters?.month_rx ?? 0
@@ -646,6 +674,7 @@ export function sanitizeNodePatch(input: Record<string, unknown>): NodePatch {
 export type SettingsPatch = {
   site_name?: string
   history_days?: number
+  offline_after_seconds?: number
   theme_config?: Partial<ThemeConfig>
   probe_config?: ProbeConfig
 }
@@ -698,6 +727,12 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
   }
   if (typeof input.history_days === "number" && Number.isInteger(input.history_days)) {
     out.history_days = Math.min(30, Math.max(1, input.history_days))
+  }
+  if (typeof input.offline_after_seconds === "number" && Number.isFinite(input.offline_after_seconds)) {
+    out.offline_after_seconds = Math.min(
+      MAX_OFFLINE_AFTER_SECONDS,
+      Math.max(MIN_OFFLINE_AFTER_SECONDS, Math.floor(input.offline_after_seconds)),
+    )
   }
   const probeCfg = sanitizeProbeConfig(input.probe_config)
   if (probeCfg) out.probe_config = probeCfg

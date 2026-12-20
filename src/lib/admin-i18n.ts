@@ -121,6 +121,8 @@ export type AdminStrings = {
   probeRegionsHeading: (regions: number, probes: number) => string
   addRegion: string
   reportInterval: string
+  offlineThreshold: string
+  offlineThresholdAdjusted: (reportSec: number, adjustedSec: number) => string
   probeInterval: string
   probeTimeout: string
   pingRange: string
@@ -251,6 +253,9 @@ const ADMIN_DICT: Record<Lang, AdminStrings> = {
     probeRegionsHeading: (r, p) => `探测地区（${r} 个 · ${p} / 48 条 TCP）`,
     addRegion: "新增地区",
     reportInterval: "上报间隔（秒，1-300）",
+    offlineThreshold: "离线阈值（秒，10-86400）",
+    offlineThresholdAdjusted: (reportSec, adjustedSec) =>
+      `离线阈值必须大于上报间隔（${reportSec} 秒），已自动调整为 ${adjustedSec} 秒（上报间隔 + 1 小时）`,
     probeInterval: "探测间隔（秒，5-300）",
     probeTimeout: "探测超时（毫秒，200-10000）",
     pingRange: "延迟色块范围",
@@ -379,6 +384,9 @@ const ADMIN_DICT: Record<Lang, AdminStrings> = {
     probeRegionsHeading: (r, p) => `探測地區（${r} 個 · ${p} / 48 條 TCP）`,
     addRegion: "新增地區",
     reportInterval: "上報間隔（秒，1-300）",
+    offlineThreshold: "離線閾值（秒，10-86400）",
+    offlineThresholdAdjusted: (reportSec, adjustedSec) =>
+      `離線閾值必須大於上報間隔（${reportSec} 秒），已自動調整為 ${adjustedSec} 秒（上報間隔 + 1 小時）`,
     probeInterval: "探測間隔（秒，5-300）",
     probeTimeout: "探測逾時（毫秒，200-10000）",
     pingRange: "延遲色塊範圍",
@@ -507,6 +515,9 @@ const ADMIN_DICT: Record<Lang, AdminStrings> = {
     probeRegionsHeading: (r, p) => `Probe Regions (${r} · ${p} / 48 TCP)`,
     addRegion: "Add region",
     reportInterval: "Report interval (s, 1-300)",
+    offlineThreshold: "Offline threshold (s, 10-86400)",
+    offlineThresholdAdjusted: (reportSec, adjustedSec) =>
+      `Offline threshold must exceed report interval (${reportSec}s); auto-adjusted to ${adjustedSec}s (report interval + 1h)`,
     probeInterval: "Probe interval (s, 5-300)",
     probeTimeout: "Probe timeout (ms, 200-10000)",
     pingRange: "Card strip range",
@@ -635,6 +646,9 @@ const ADMIN_DICT: Record<Lang, AdminStrings> = {
     probeRegionsHeading: (r, p) => `計測リージョン（${r} · ${p} / 48 TCP）`,
     addRegion: "リージョン追加",
     reportInterval: "送信間隔（秒、1-300）",
+    offlineThreshold: "オフライン判定（秒、10-86400）",
+    offlineThresholdAdjusted: (reportSec, adjustedSec) =>
+      `オフライン判定は送信間隔（${reportSec} 秒）より大きくする必要があるため、${adjustedSec} 秒（送信間隔 + 1 時間）に自動調整しました`,
     probeInterval: "計測間隔（秒、5-300）",
     probeTimeout: "タイムアウト（ms、200-10000）",
     pingRange: "遅延バー範囲",
@@ -763,6 +777,9 @@ const ADMIN_DICT: Record<Lang, AdminStrings> = {
     probeRegionsHeading: (r, p) => `프로브 지역 (${r}개 · ${p} / 48 TCP)`,
     addRegion: "지역 추가",
     reportInterval: "보고 간격 (초, 1-300)",
+    offlineThreshold: "오프라인 임계값 (초, 10-86400)",
+    offlineThresholdAdjusted: (reportSec, adjustedSec) =>
+      `오프라인 임계값은 보고 간격(${reportSec}초)보다 커야 하므로 ${adjustedSec}초(보고 간격 + 1시간)로 자동 조정되었습니다`,
     probeInterval: "프로브 간격 (초, 5-300)",
     probeTimeout: "타임아웃 (ms, 200-10000)",
     pingRange: "지연 바 범위",

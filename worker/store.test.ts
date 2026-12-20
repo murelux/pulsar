@@ -14,6 +14,7 @@ import {
   isValidHostPort,
   probesVersion,
   readJsonBody,
+  resolveOfflineAfterSeconds,
   sanitizeNodePatch,
   sanitizeProbeConfig,
   sanitizeSettingsPatch,
@@ -162,13 +163,22 @@ assert.deepEqual(clearPatch, { clear_provider_traffic: true })
 const sPatch = sanitizeSettingsPatch({
   site_name: "  Demo  ",
   history_days: 99,
+  offline_after_seconds: 100_000,
   theme_config: { scene: "bamboo", pond_fish: "many", primary_currency: "USD", secondary_currency: "CNY", bad_key: 1 },
 })
 assert.deepEqual(sPatch, {
   site_name: "Demo",
   history_days: 30,
+  offline_after_seconds: 86_400,
   theme_config: { scene: "bamboo", pond_fish: "many" },
 })
+
+// Offline threshold must stay strictly greater than report interval; otherwise auto-adjust to report + 3600s
+assert.deepEqual(resolveOfflineAfterSeconds(180, 300), { value: 3900, adjusted: true })
+assert.deepEqual(resolveOfflineAfterSeconds(300, 300), { value: 3900, adjusted: true })
+assert.deepEqual(resolveOfflineAfterSeconds(301, 300), { value: 301, adjusted: false })
+assert.deepEqual(resolveOfflineAfterSeconds(180, 15), { value: 180, adjusted: false })
+assert.deepEqual(resolveOfflineAfterSeconds(5, 15), { value: 3615, adjusted: true })
 
 // Same-origin CSRF & WebSocket guard checks Sec-Fetch-Site, Origin, and Referer
 const targetUrl = new URL("https://status.example.com/api/admin/reset")
@@ -250,10 +260,14 @@ const discovered = discoverVpcBindings({
 })
 assert.deepEqual(discovered, ["NODE_1", "NODE_2"])
 
-// Offline threshold check (>180s)
+// Offline threshold check (default 180s and custom 3900s)
 const off = serializeNode(sampleNode, false, 1_760_000_200)
 assert.equal(off.online, false)
 assert.equal(off.last_seen_ago, 200)
+const stillOnline = serializeNode(sampleNode, false, 1_760_000_200, 3900)
+assert.equal(stillOnline.online, true)
+const customOff = serializeNode(sampleNode, false, 1_760_003_901, 3900)
+assert.equal(customOff.online, false)
 
 assert.equal(computeMonthUsed("up", 10, 20), 20)
 assert.equal(computeMonthUsed("down", 10, 20), 10)

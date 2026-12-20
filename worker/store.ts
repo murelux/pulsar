@@ -12,6 +12,7 @@ import {
   HOUR_RETENTION_SECONDS,
   MINUTE_RETENTION_SECONDS,
   probesVersion,
+  resolveOfflineAfterSeconds,
   sanitizeNodePatch,
   sanitizeProbeConfig,
   sanitizeSettingsPatch,
@@ -179,6 +180,10 @@ export class PulsarHub extends DurableObject<Env> {
           site_name: SITE_CONFIG.site_name,
           public_page: true,
           history_days: SITE_CONFIG.history_days,
+          offline_after_seconds: resolveOfflineAfterSeconds(
+            SITE_CONFIG.offline_after_seconds,
+            DEFAULT_PROBE_CONFIG.report_interval_seconds,
+          ).value,
           theme_config: { ...DEFAULT_THEME_CONFIG, ...SITE_CONFIG.theme_config },
           probe_config: DEFAULT_PROBE_CONFIG,
         }
@@ -225,16 +230,23 @@ export class PulsarHub extends DurableObject<Env> {
     const cleanTheme = raw.theme_config && typeof raw.theme_config === "object"
       ? (sanitizeSettingsPatch({ theme_config: raw.theme_config }).theme_config ?? {})
       : {}
+    const probeConfig = sanitizeProbeConfig(raw.probe_config) ?? DEFAULT_PROBE_CONFIG
+    const offlineAfter = resolveOfflineAfterSeconds(
+      raw.offline_after_seconds,
+      probeConfig.report_interval_seconds,
+      SITE_CONFIG.offline_after_seconds,
+    ).value
     return {
       site_name: typeof raw.site_name === "string" && raw.site_name.trim() ? raw.site_name : SITE_CONFIG.site_name,
       public_page: true,
       history_days: typeof raw.history_days === "number" ? Math.min(30, Math.max(1, raw.history_days)) : SITE_CONFIG.history_days,
+      offline_after_seconds: offlineAfter,
       theme_config: {
         ...DEFAULT_THEME_CONFIG,
         ...SITE_CONFIG.theme_config,
         ...cleanTheme,
       },
-      probe_config: sanitizeProbeConfig(raw.probe_config) ?? DEFAULT_PROBE_CONFIG,
+      probe_config: probeConfig,
     }
   }
 
@@ -440,8 +452,9 @@ export class PulsarHub extends DurableObject<Env> {
     const sockets = this.ctx.getWebSockets()
     if (!sockets.length) return
     const nowSec = Math.floor(Date.now() / 1000)
+    const offlineAfter = this.loadSettings().offline_after_seconds
     const payload = JSON.stringify({
-      nodes: this.loadNodes().filter((n) => n.public).map((n) => serializeNode(n, false, nowSec)),
+      nodes: this.loadNodes().filter((n) => n.public).map((n) => serializeNode(n, false, nowSec, offlineAfter)),
       admin: false,
     })
     for (const ws of sockets) {
@@ -662,17 +675,26 @@ export class PulsarHub extends DurableObject<Env> {
   async updateSettings(patchInput: Record<string, unknown>) {
     const patch: SettingsPatch = sanitizeSettingsPatch(patchInput)
     const cur = this.loadSettings()
+    const nextProbe = patch.probe_config ?? cur.probe_config ?? DEFAULT_PROBE_CONFIG
+    const offlineAfter = resolveOfflineAfterSeconds(
+      patch.offline_after_seconds ?? cur.offline_after_seconds,
+      nextProbe.report_interval_seconds,
+    ).value
     const next: SiteSettings = {
       site_name: patch.site_name ?? cur.site_name,
       public_page: true,
       history_days: patch.history_days ?? cur.history_days,
+      offline_after_seconds: offlineAfter,
       theme_config: {
         ...cur.theme_config,
         ...(patch.theme_config ?? {}),
       },
-      probe_config: patch.probe_config ?? cur.probe_config ?? DEFAULT_PROBE_CONFIG,
+      probe_config: nextProbe,
     }
     this.saveSettings(next)
+    if (next.offline_after_seconds !== cur.offline_after_seconds) {
+      this.broadcast()
+    }
     return { ...next, vpc_bindings: this.getVpcBindings() }
   }
 
@@ -681,6 +703,10 @@ export class PulsarHub extends DurableObject<Env> {
       site_name: SITE_CONFIG.site_name,
       public_page: true,
       history_days: SITE_CONFIG.history_days,
+      offline_after_seconds: resolveOfflineAfterSeconds(
+        SITE_CONFIG.offline_after_seconds,
+        DEFAULT_PROBE_CONFIG.report_interval_seconds,
+      ).value,
       theme_config: { ...DEFAULT_THEME_CONFIG, ...SITE_CONFIG.theme_config },
       probe_config: DEFAULT_PROBE_CONFIG,
     }
@@ -715,9 +741,10 @@ export class PulsarHub extends DurableObject<Env> {
   async listNodes(admin = false, refresh = true) {
     if (refresh) await this.ensureFreshLive()
     const nowSec = Math.floor(Date.now() / 1000)
+    const offlineAfter = this.loadSettings().offline_after_seconds
     const nodes = admin ? this.loadNodes() : this.loadNodes().filter((n) => n.public)
     return {
-      nodes: nodes.map((n) => serializeNode(n, admin, nowSec)),
+      nodes: nodes.map((n) => serializeNode(n, admin, nowSec, offlineAfter)),
       admin,
     }
   }
@@ -770,7 +797,8 @@ export class PulsarHub extends DurableObject<Env> {
     }
     this.saveNode(node)
     this.broadcast()
-    return { node: serializeNode(this.liveNodes.get(node.id) ?? node, true), token }
+    const offlineAfter = this.loadSettings().offline_after_seconds
+    return { node: serializeNode(this.liveNodes.get(node.id) ?? node, true, Math.floor(Date.now() / 1000), offlineAfter), token }
   }
 
   async updateNode(nodeId: number, input: Record<string, unknown>) {
@@ -785,7 +813,7 @@ export class PulsarHub extends DurableObject<Env> {
     }
     this.saveNode(updated)
     this.broadcast()
-    return serializeNode(updated, true)
+    return serializeNode(updated, true, Math.floor(Date.now() / 1000), this.loadSettings().offline_after_seconds)
   }
 
   async regenerateNodeToken(nodeId: number) {
@@ -794,7 +822,7 @@ export class PulsarHub extends DurableObject<Env> {
     const token = generateNodeToken()
     existing.token_hash = await sha256Hex(token)
     this.saveNode(existing)
-    return { node: serializeNode(existing, true), token }
+    return { node: serializeNode(existing, true, Math.floor(Date.now() / 1000), this.loadSettings().offline_after_seconds), token }
   }
 
   async deleteNode(nodeId: number) {

@@ -4,7 +4,7 @@
  * nodes yet. After first boot, edit everything online in `/admin`.
  */
 
-import { DEFAULT_THEME_CONFIG, type ThemeConfig } from "./model.ts"
+import { DEFAULT_OFFLINE_AFTER_SECONDS, DEFAULT_THEME_CONFIG, type ThemeConfig } from "./model.ts"
 
 export type NodeDisplayConfig = {
   id: number
@@ -28,10 +28,12 @@ export type NodeDisplayConfig = {
 export const SITE_CONFIG: {
   site_name: string
   history_days: number
+  offline_after_seconds: number
   theme_config: ThemeConfig
 } = {
   site_name: "Pulsar",
   history_days: 30,
+  offline_after_seconds: DEFAULT_OFFLINE_AFTER_SECONDS,
   theme_config: { ...DEFAULT_THEME_CONFIG },
 }
 
