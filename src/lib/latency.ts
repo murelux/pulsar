@@ -119,10 +119,21 @@ export function stripProbeProtocol(name: string): string {
   return cleaned || name
 }
 
-/** Formats a probe name for the homepage summary as the region name without protocol suffix. */
-export function formatCardProbeLabel(name: string): string {
+export type CardProbeLabelOptions = {
+  carrier?: (c: ProbeCarrier) => string
+  region?: (r: string) => string
+  join?: string
+}
+
+/** Formats a probe name for the homepage summary as carrier + region (e.g. "联通上海" / "CU Shanghai"). */
+export function formatCardProbeLabel(name: string, opts?: CardProbeLabelOptions): string {
   const meta = parseProbeMeta(name)
-  if (meta.region) return meta.region
+  const carrier = meta.carrier !== "other" ? (opts?.carrier ? opts.carrier(meta.carrier) : meta.carrier) : ""
+  const region = meta.region ? (opts?.region ? opts.region(meta.region) : meta.region) : ""
+  const join = opts?.join ?? ""
+  if (carrier && region) return `${carrier}${join}${region}`
+  if (region) return region
+  if (carrier) return carrier
   return stripProbeProtocol(name)
 }
 

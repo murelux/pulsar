@@ -12,6 +12,15 @@ export type AgentProbeSample = {
   ok: boolean
 }
 
+export type AgentProviderTraffic = {
+  used: number
+  limit: number
+  multiplier: number
+  next_reset: number
+  synced_at: number
+  error?: string
+}
+
 export type AgentSnapshot = {
   version: string
   ts: number
@@ -37,6 +46,7 @@ export type AgentSnapshot = {
   udp: number
   procs: number
   probes: AgentProbeSample[]
+  provider_traffic?: AgentProviderTraffic | null
 }
 
 export type CounterState = {
@@ -129,6 +139,27 @@ export function parseAgentSnapshot(raw: unknown): AgentSnapshot | null {
       })
     }
   }
+  let providerTraffic: AgentProviderTraffic | null = null
+  if (s.provider_traffic && typeof s.provider_traffic === "object" && !Array.isArray(s.provider_traffic)) {
+    const pt = s.provider_traffic as Record<string, unknown>
+    if (
+      isNonNegNum(pt.used) &&
+      isNonNegNum(pt.limit) &&
+      isNonNegNum(pt.next_reset) &&
+      isNonNegNum(pt.synced_at)
+    ) {
+      const mult = isNonNegNum(pt.multiplier) && pt.multiplier >= 1 && pt.multiplier <= 100 ? Math.floor(pt.multiplier) : 1
+      const errStr = typeof pt.error === "string" && pt.error.trim() ? pt.error.trim().slice(0, 200) : undefined
+      providerTraffic = {
+        used: Math.floor(pt.used),
+        limit: Math.floor(pt.limit),
+        multiplier: mult,
+        next_reset: Math.floor(pt.next_reset),
+        synced_at: Math.floor(pt.synced_at),
+        ...(errStr ? { error: errStr } : {}),
+      }
+    }
+  }
   return {
     version: typeof s.version === "string" ? s.version.slice(0, 32) : "",
     ts: Math.floor(s.ts as number),
@@ -154,6 +185,7 @@ export function parseAgentSnapshot(raw: unknown): AgentSnapshot | null {
     udp: Math.floor(s.udp as number),
     procs: Math.floor(s.procs as number),
     probes,
+    ...(providerTraffic ? { provider_traffic: providerTraffic } : {}),
   }
 }
 

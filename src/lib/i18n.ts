@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react"
-
 import type { PrimaryCurrency } from "@/lib/cost"
+import { formatCardProbeLabel, type ProbeCarrier } from "@/lib/latency"
 
 export type Lang = "zh-CN" | "zh-TW" | "en" | "ja" | "ko"
 
@@ -1417,6 +1417,43 @@ export function carrierText(c: string, t: Strings): string {
   if (c === "联通") return t.carrierCU
   if (c === "移动") return t.carrierCM
   return c
+}
+
+const PROBE_CITY_NAMES: Record<string, Record<Lang, string>> = {
+  北京: { "zh-CN": "北京", "zh-TW": "北京", en: "Beijing", ja: "北京", ko: "베이징" },
+  上海: { "zh-CN": "上海", "zh-TW": "上海", en: "Shanghai", ja: "上海", ko: "상하이" },
+  广州: { "zh-CN": "广州", "zh-TW": "廣州", en: "Guangzhou", ja: "広州", ko: "광저우" },
+  深圳: { "zh-CN": "深圳", "zh-TW": "深圳", en: "Shenzhen", ja: "深セン", ko: "선전" },
+  成都: { "zh-CN": "成都", "zh-TW": "成都", en: "Chengdu", ja: "成都", ko: "청두" },
+  杭州: { "zh-CN": "杭州", "zh-TW": "杭州", en: "Hangzhou", ja: "杭州", ko: "항저우" },
+  南京: { "zh-CN": "南京", "zh-TW": "南京", en: "Nanjing", ja: "南京", ko: "난징" },
+  武汉: { "zh-CN": "武汉", "zh-TW": "武漢", en: "Wuhan", ja: "武漢", ko: "우한" },
+  西安: { "zh-CN": "西安", "zh-TW": "西安", en: "Xi'an", ja: "西安", ko: "시안" },
+  重庆: { "zh-CN": "重庆", "zh-TW": "重慶", en: "Chongqing", ja: "重慶", ko: "충칭" },
+  天津: { "zh-CN": "天津", "zh-TW": "天津", en: "Tianjin", ja: "天津", ko: "톈진" },
+  香港: { "zh-CN": "香港", "zh-TW": "香港", en: "Hong Kong", ja: "香港", ko: "홍콩" },
+  台北: { "zh-CN": "台北", "zh-TW": "台北", en: "Taipei", ja: "台北", ko: "타이베이" },
+  东京: { "zh-CN": "东京", "zh-TW": "東京", en: "Tokyo", ja: "東京", ko: "도쿄" },
+  新加坡: { "zh-CN": "新加坡", "zh-TW": "新加坡", en: "Singapore", ja: "シンガポール", ko: "싱가포르" },
+}
+
+const CARRIER_SHORT: Record<Lang, Record<Exclude<ProbeCarrier, "other">, string>> = {
+  "zh-CN": { 电信: "电信", 联通: "联通", 移动: "移动" },
+  "zh-TW": { 电信: "電信", 联通: "聯通", 移动: "移動" },
+  en: { 电信: "CT", 联通: "CU", 移动: "CM" },
+  ja: { 电信: "CT", 联通: "CU", 移动: "CM" },
+  ko: { 电信: "CT", 联通: "CU", 移动: "CM" },
+}
+
+/** Homepage compact probe label: e.g. "联通上海" / "聯通上海" / "CU Shanghai" / "CU 上海" / "CU 상하이". */
+export function cardProbeLabel(name: string, lang: Lang): string {
+  const short = CARRIER_SHORT[lang]
+  const join = lang === "zh-CN" || lang === "zh-TW" ? "" : " "
+  return formatCardProbeLabel(name, {
+    carrier: (c) => (c === "other" ? "" : short[c]),
+    region: (r) => PROBE_CITY_NAMES[r]?.[lang] ?? r,
+    join,
+  })
 }
 
 export type I18nCtx = { lang: Lang; setLang: (lang: Lang) => void; t: Strings; currency: PrimaryCurrency }

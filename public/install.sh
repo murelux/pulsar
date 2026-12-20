@@ -30,6 +30,8 @@ TOKEN="${PULSAR_TOKEN:-}"
 TOKEN_STDIN=0
 INTERVAL="15"
 PUSH_URL=""
+KIWIVM_VEID="${PULSAR_KIWIVM_VEID:-}"
+KIWIVM_API_KEY="${PULSAR_KIWIVM_API_KEY:-}"
 UPGRADE=0
 UNINSTALL=0
 CONFIG_DIR="/etc/pulsar-agent"
@@ -113,6 +115,8 @@ if [ "$UNINSTALL" -ne 1 ] && { [ "$UPGRADE" -eq 1 ] || { [ -z "$TOKEN" ] && [ -f
   OLD_PUSH_URL="$(read_env_var PULSAR_PUSH_URL)"
   OLD_INTERVAL="$(read_env_var PULSAR_INTERVAL)"
   OLD_LISTEN="$(read_env_var PULSAR_LISTEN)"
+  OLD_KIWIVM_VEID="$(read_env_var PULSAR_KIWIVM_VEID)"
+  OLD_KIWIVM_API_KEY="$(read_env_var PULSAR_KIWIVM_API_KEY)"
   if [ -z "$TOKEN" ] && [ -n "$OLD_TOKEN" ]; then
     TOKEN="$OLD_TOKEN"
   fi
@@ -124,6 +128,12 @@ if [ "$UNINSTALL" -ne 1 ] && { [ "$UPGRADE" -eq 1 ] || { [ -z "$TOKEN" ] && [ -f
   fi
   if [ "$LISTEN" = "127.0.0.1:9100" ] && [ -n "$OLD_LISTEN" ]; then
     LISTEN="$OLD_LISTEN"
+  fi
+  if [ -z "$KIWIVM_VEID" ] && [ -n "$OLD_KIWIVM_VEID" ]; then
+    KIWIVM_VEID="$OLD_KIWIVM_VEID"
+  fi
+  if [ -z "$KIWIVM_API_KEY" ] && [ -n "$OLD_KIWIVM_API_KEY" ]; then
+    KIWIVM_API_KEY="$OLD_KIWIVM_API_KEY"
   fi
   echo "Detected existing pulsar-agent config; upgrading in place while preserving token."
 elif [ "$UNINSTALL" -ne 1 ] && [ -z "$TOKEN" ] && [ "$EXPLICIT_LISTEN" -eq 0 ] && [ -t 2 ] && [ -r /dev/tty ]; then
@@ -266,6 +276,12 @@ else
   cat > "$ENV_FILE" <<EOF
 PULSAR_LISTEN=${LISTEN}
 PULSAR_PROBES=${CONFIG_FILE}
+EOF
+fi
+if [ -n "$KIWIVM_VEID" ] && [ -n "$KIWIVM_API_KEY" ]; then
+  cat >> "$ENV_FILE" <<EOF
+PULSAR_KIWIVM_VEID=${KIWIVM_VEID}
+PULSAR_KIWIVM_API_KEY=${KIWIVM_API_KEY}
 EOF
 fi
 chmod 0600 "$ENV_FILE"

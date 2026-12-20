@@ -318,7 +318,7 @@ export function serializeNode(node: NodeRecord, admin: boolean, nowSec = Math.fl
   const monthRx = m?.month_rx ?? node.counters?.month_rx ?? 0
   const monthTx = m?.month_tx ?? node.counters?.month_tx ?? 0
   const providerTraffic =
-    node.provider === "kiwivm" && node.provider_traffic && node.provider_traffic.synced_at > 0
+    node.provider_traffic && node.provider_traffic.synced_at > 0
       ? node.provider_traffic
       : null
   const monthUsed = providerTraffic

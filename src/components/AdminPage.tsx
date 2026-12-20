@@ -729,9 +729,9 @@ export function AdminPage() {
           </label>
         </div>
 
-        {isKiwi && (
+        {(isKiwi || (pt && (pt.synced_at > 0 || pt.error))) && (
           <div className="min-w-0 space-y-1 text-xs break-words text-muted-foreground">
-            <p>{a.kiwivmNote}</p>
+            {isKiwi && <p>{a.kiwivmNote}</p>}
             {pt && pt.synced_at > 0 && (
               <p className="tnum text-foreground/80">
                 {a.syncedSummary(

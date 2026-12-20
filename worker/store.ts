@@ -477,9 +477,35 @@ export class PulsarHub extends DurableObject<Env> {
     node.last_seen = snap.ts
     node.counters = next
     node.metrics = metrics
+    let providerUpdated = false
+    if (snap.provider_traffic) {
+      const pt = snap.provider_traffic
+      if (pt.error) {
+        node.provider_traffic = {
+          used: node.provider_traffic?.used ?? pt.used,
+          limit: node.provider_traffic?.limit ?? pt.limit,
+          multiplier: node.provider_traffic?.multiplier ?? pt.multiplier,
+          next_reset: node.provider_traffic?.next_reset ?? pt.next_reset,
+          synced_at: node.provider_traffic?.synced_at ?? pt.synced_at,
+          last_attempt_at: snap.ts,
+          error: pt.error,
+        }
+      } else if (pt.synced_at > 0) {
+        node.provider_traffic = {
+          used: pt.used,
+          limit: pt.limit,
+          multiplier: pt.multiplier,
+          next_reset: pt.next_reset,
+          synced_at: pt.synced_at,
+          last_attempt_at: snap.ts,
+        }
+        this.lastProviderSyncSec.set(node.id, snap.ts)
+      }
+      providerUpdated = true
+    }
     this.liveNodes.set(node.id, node)
     const lastNodeSave = this.lastNodePersistSec.get(node.id) ?? 0
-    if (metaChanged || (persistHistory && (lastNodeSave === 0 || snap.ts - lastNodeSave >= NODE_PERSIST_INTERVAL_SEC))) {
+    if (metaChanged || providerUpdated || (persistHistory && (lastNodeSave === 0 || snap.ts - lastNodeSave >= NODE_PERSIST_INTERVAL_SEC))) {
       if (this.trySaveNode(node, snap.ts)) {
         this.lastNodePersistSec.set(node.id, snap.ts)
       }

@@ -38,6 +38,22 @@ assert.equal(snap1.probes.length, 2)
 assert.equal(snap1.probes[1].ok, false)
 assert.equal(snap1.probes[1].latency, null)
 
+// Optional agent-reported provider_traffic (e.g. local KiwiVM sync) is validated cleanly
+const snapWithPt = parseAgentSnapshot({
+  ...raw,
+  provider_traffic: {
+    used: 289586367516,
+    limit: 1610612736000,
+    multiplier: 1,
+    next_reset: 1799235595,
+    synced_at: 1760000000,
+  },
+})
+assert.ok(snapWithPt?.provider_traffic)
+assert.equal(snapWithPt.provider_traffic.used, 289586367516)
+assert.equal(snapWithPt.provider_traffic.limit, 1610612736000)
+assert.equal(snapWithPt.provider_traffic.next_reset, 1799235595)
+
 // Invalid snapshots are rejected cleanly
 assert.equal(parseAgentSnapshot(null), null)
 assert.equal(parseAgentSnapshot({ ...raw, cpu_total: "bad" }), null)

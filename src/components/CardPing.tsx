@@ -4,14 +4,13 @@ import { history, Unwanted } from "@/lib/api"
 import {
   blockTier,
   compareLatencyAsc,
-  formatCardProbeLabel,
   MID_MS,
   pickProbes,
   probeProtocol,
   recent,
   SLOW_MS,
 } from "@/lib/latency"
-import { useI18n, type Strings } from "@/lib/i18n"
+import { cardProbeLabel, useI18n, type Lang, type Strings } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /**
@@ -278,7 +277,7 @@ const median = (xs: number[]) => {
 }
 
 /** The chosen probes' lines over `hours`, ending now, in SLOTS blocks, sorted lowest ms first. */
-export function probeLines(data: PingData | null | undefined, wanted: string, hours: number): ProbeLine[] {
+export function probeLines(data: PingData | null | undefined, wanted: string, hours: number, lang: Lang = "zh-CN"): ProbeLine[] {
   if (!data?.probes || !data.ping) return []
   const end = Date.now() / 1000
   const span = hours * 3600
@@ -308,7 +307,7 @@ export function probeLines(data: PingData | null | undefined, wanted: string, ho
     return {
       id,
       name,
-      label: formatCardProbeLabel(name),
+      label: cardProbeLabel(name, lang),
       latest: last ? last.latency : undefined,
       loss: data.loss?.[id] ?? 0,
       slots,
@@ -364,7 +363,7 @@ function ProbeRow({ line, hours }: { line: ProbeLine; hours: number }) {
   const step = (hours * 3600) / SLOTS
   const summary = `${t.recentHours(hours)} · ${t.typicalLabel} ${line.typical === null ? "—" : ms(line.typical, t.timeout)}${line.loss > 0 ? ` · ${t.lossLabel} ${line.loss.toFixed(1)} %` : ""}\n<${MID_MS} ms · ${MID_MS}–${SLOW_MS} ms · ≥${SLOW_MS} ms / ${t.timeout}`
   return (
-    <div className="grid grid-cols-[4.75rem_minmax(0,1fr)_4.75rem] items-center gap-2 text-xs">
+    <div className="grid grid-cols-[5.25rem_minmax(0,1fr)_4.75rem] items-center gap-2 text-xs">
       <span className="truncate text-muted-foreground transition-colors group-hover/ping:text-foreground" data-tip={`${line.name} · ${summary}`}>{line.label}</span>
       {/* No hint of its own, and no gaps to fall into: each slot wraps the 1 px
           hairline after it as padding around the painted bar, so all 30 bars
@@ -401,7 +400,7 @@ export type OpenNode = (id: number, tab?: "resources" | "latency") => void
  * the card does not grow under the reader. Clicking opens the latency tab.
  */
 export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onOpen?: OpenNode }) {
-  const { t } = useI18n()
+  const { lang, t } = useI18n()
   const { show, probes, hours } = useContext(PingConfig)
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
@@ -413,7 +412,7 @@ export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onO
   }, [show])
   const entry = useNodePing(id, hours, show && near)
   if (!show) return null
-  const lines = probeLines(entry?.data, probes, hours)
+  const lines = probeLines(entry?.data, probes, hours, lang)
   // Answered with no probes at all: nothing to show, and no space kept.
   if (entry && !entry.failed && lines.length === 0) return <div ref={box} />
   const clickable = !!onOpen && lines.length > 0
@@ -439,7 +438,7 @@ export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onO
         {lines.length
           ? lines.map((l) => <ProbeRow key={l.id} line={l} hours={hours} />)
           : [0, 1, 2].map((i) => (
-              <div key={i} className="grid grid-cols-[4.75rem_minmax(0,1fr)_4.75rem] items-center gap-2" aria-hidden>
+              <div key={i} className="grid grid-cols-[5.25rem_minmax(0,1fr)_4.75rem] items-center gap-2" aria-hidden>
                 <span className="h-2.5 rounded bg-muted" />
                 <span className="h-2.5 rounded bg-muted/60" />
                 <span className="h-2.5 rounded bg-muted" />
@@ -455,7 +454,7 @@ export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onO
  * line, their names beneath. Asks once the row nears the screen.
  */
 export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onOpen?: OpenNode }) {
-  const { t } = useI18n()
+  const { lang, t } = useI18n()
   const { show, probes, hours } = useContext(PingConfig)
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
@@ -466,7 +465,7 @@ export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onO
     return () => io.disconnect()
   }, [show])
   const entry = useNodePing(id, hours, show && near)
-  const lines = probeLines(entry?.data, probes, hours)
+  const lines = probeLines(entry?.data, probes, hours, lang)
   const clickable = !!onOpen && lines.length > 0
   const cellTip = lines.length
     ? `${lines.map((l) => `${l.name} ${ms(l.latest, t.timeout)}${l.loss >= 1 ? ` · ${t.lossLabel} ${l.loss.toFixed(1)} %` : ""}`).join("\n")}${clickable ? `\n${t.clickViewLatency}` : ""}`

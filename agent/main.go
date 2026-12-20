@@ -24,7 +24,18 @@ import (
 	"time"
 )
 
-const version = "1.2.2"
+const version = "0.1.1"
+
+const kiwiVMDefaultEndpoint = "https://api.64clouds.com/v1/getServiceInfo"
+
+type ProviderTraffic struct {
+	Used       uint64 `json:"used"`
+	Limit      uint64 `json:"limit"`
+	Multiplier int    `json:"multiplier"`
+	NextReset  int64  `json:"next_reset"`
+	SyncedAt   int64  `json:"synced_at"`
+	Error      string `json:"error,omitempty"`
+}
 
 type ReportResponse struct {
 	OK            bool             `json:"ok"`
@@ -76,10 +87,11 @@ type Snapshot struct {
 	DiskUsed  uint64        `json:"disk_used"`
 	NetRX     uint64        `json:"net_rx"`
 	NetTX     uint64        `json:"net_tx"`
-	TCP       int           `json:"tcp"`
-	UDP       int           `json:"udp"`
-	Procs     int           `json:"procs"`
-	Probes    []ProbeSample `json:"probes"`
+	TCP             int              `json:"tcp"`
+	UDP             int              `json:"udp"`
+	Procs           int              `json:"procs"`
+	Probes          []ProbeSample    `json:"probes"`
+	ProviderTraffic *ProviderTraffic `json:"provider_traffic,omitempty"`
 }
 
 type dnsCacheEntry struct {
@@ -92,13 +104,16 @@ type collector struct {
 	rootDir  string
 	probeCfg ProbeConfigFile
 
-	mu             sync.RWMutex
-	probes         []ProbeSample
-	probesSeq      uint64
-	sentProbesSeq  uint64
-	probesVersion  string
-	reportInterval time.Duration
-	dnsCache       map[string]dnsCacheEntry
+	mu              sync.RWMutex
+	probes          []ProbeSample
+	probesSeq       uint64
+	sentProbesSeq   uint64
+	providerTraffic *ProviderTraffic
+	providerSeq     uint64
+	sentProviderSeq uint64
+	probesVersion   string
+	reportInterval  time.Duration
+	dnsCache        map[string]dnsCacheEntry
 
 	staticOnce sync.Once
 	osName     string
@@ -592,24 +607,145 @@ func (c *collector) runProbesOnce() {
 	c.mu.Unlock()
 }
 
-func (c *collector) snapshotForPush() (Snapshot, uint64) {
+func (c *collector) snapshotForPush() (Snapshot, uint64, uint64) {
 	snap := c.snapshot()
 	c.mu.RLock()
-	seq := c.probesSeq
-	sent := c.sentProbesSeq
+	pSeq := c.probesSeq
+	pSent := c.sentProbesSeq
+	provSeq := c.providerSeq
+	provSent := c.sentProviderSeq
+	var provCopy *ProviderTraffic
+	if c.providerTraffic != nil && provSeq != provSent {
+		cp := *c.providerTraffic
+		provCopy = &cp
+	}
 	c.mu.RUnlock()
-	if seq == sent {
+	if pSeq == pSent {
 		snap.Probes = []ProbeSample{}
 	}
-	return snap, seq
+	snap.ProviderTraffic = provCopy
+	return snap, pSeq, provSeq
 }
 
-func (c *collector) markProbesSent(seq uint64) {
+func (c *collector) markPushSent(probeSeq, providerSeq uint64) {
 	c.mu.Lock()
-	if seq > c.sentProbesSeq {
-		c.sentProbesSeq = seq
+	if probeSeq > c.sentProbesSeq {
+		c.sentProbesSeq = probeSeq
+	}
+	if providerSeq > c.sentProviderSeq {
+		c.sentProviderSeq = providerSeq
 	}
 	c.mu.Unlock()
+}
+
+type kiwiVMResponse struct {
+	Error                 int    `json:"error"`
+	Message               string `json:"message"`
+	DataCounter           uint64 `json:"data_counter"`
+	PlanMonthlyData       uint64 `json:"plan_monthly_data"`
+	MonthlyDataMultiplier int    `json:"monthly_data_multiplier"`
+	DataNextReset         int64  `json:"data_next_reset"`
+}
+
+func fetchKiwiVMServiceInfo(ctx context.Context, client *http.Client, endpoint, veid, apiKey string, nowSec int64) (ProviderTraffic, error) {
+	form := url.Values{}
+	form.Set("veid", strings.TrimSpace(veid))
+	form.Set("api_key", strings.TrimSpace(apiKey))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return ProviderTraffic{}, err
+	}
+	req.Header.Set("content-type", "application/x-www-form-urlencoded")
+	req.Header.Set("accept", "application/json")
+	req.Header.Set("user-agent", "pulsar-agent/"+version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return ProviderTraffic{}, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return ProviderTraffic{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ProviderTraffic{}, fmt.Errorf("KiwiVM HTTP %d", resp.StatusCode)
+	}
+	var parsed kiwiVMResponse
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return ProviderTraffic{}, fmt.Errorf("KiwiVM invalid JSON: %w", err)
+	}
+	if parsed.Error != 0 {
+		msg := strings.TrimSpace(parsed.Message)
+		if msg == "" {
+			msg = fmt.Sprintf("error %d", parsed.Error)
+		}
+		return ProviderTraffic{}, fmt.Errorf("KiwiVM API: %s", msg)
+	}
+	mult := parsed.MonthlyDataMultiplier
+	if mult <= 0 {
+		mult = 1
+	}
+	return ProviderTraffic{
+		Used:       parsed.DataCounter * uint64(mult),
+		Limit:      parsed.PlanMonthlyData * uint64(mult),
+		Multiplier: mult,
+		NextReset:  parsed.DataNextReset,
+		SyncedAt:   nowSec,
+	}, nil
+}
+
+func (c *collector) startKiwiVMSync(stop <-chan struct{}, veid, apiKey string) {
+	veid = strings.TrimSpace(veid)
+	apiKey = strings.TrimSpace(apiKey)
+	if veid == "" || apiKey == "" {
+		return
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	syncOnce := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		nowSec := time.Now().Unix()
+		traffic, err := fetchKiwiVMServiceInfo(ctx, client, kiwiVMDefaultEndpoint, veid, apiKey, nowSec)
+		c.mu.Lock()
+		if err != nil {
+			prev := c.providerTraffic
+			next := ProviderTraffic{Error: err.Error()}
+			if prev != nil {
+				next.Used = prev.Used
+				next.Limit = prev.Limit
+				next.Multiplier = prev.Multiplier
+				next.NextReset = prev.NextReset
+				next.SyncedAt = prev.SyncedAt
+			}
+			c.providerTraffic = &next
+			c.providerSeq++
+			c.mu.Unlock()
+			log.Printf("kiwivm sync failed: %v", err)
+			return false
+		}
+		c.providerTraffic = &traffic
+		c.providerSeq++
+		c.mu.Unlock()
+		log.Printf("kiwivm synced: used=%d limit=%d mult=%dx next_reset=%d", traffic.Used, traffic.Limit, traffic.Multiplier, traffic.NextReset)
+		return true
+	}
+	go func() {
+		ok := syncOnce()
+		for {
+			wait := 10 * time.Minute
+			if !ok {
+				wait = 2 * time.Minute
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-stop:
+				timer.Stop()
+				return
+			case <-timer.C:
+				ok = syncOnce()
+			}
+		}
+	}()
 }
 
 func (c *collector) getReportInterval() time.Duration {
@@ -822,7 +958,7 @@ func runPushLoop(ctx context.Context, c *collector, pushURL, token string, inter
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			snap, seq := c.snapshotForPush()
+			snap, probeSeq, providerSeq := c.snapshotForPush()
 			reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			reply, err := sendReport(reqCtx, client, pushURL, token, c.getProbesVersion(), snap)
 			cancel()
@@ -834,7 +970,7 @@ func runPushLoop(ctx context.Context, c *collector, pushURL, token string, inter
 					backoff = 30 * time.Second
 				}
 			} else {
-				c.markProbesSent(seq)
+				c.markPushSent(probeSeq, providerSeq)
 				if reply != nil && reply.ProbesConfig != nil && reply.ProbesVersion != "" {
 					c.applyRemoteProbeConfig(reply.ProbesVersion, *reply.ProbesConfig)
 				}
@@ -867,6 +1003,8 @@ func main() {
 	procDir := flag.String("proc", envOr("PULSAR_PROC", "/proc"), "procfs directory")
 	rootDir := flag.String("root", envOr("PULSAR_ROOT", "/"), "root filesystem directory for disk/os-release")
 	probesPath := flag.String("probes", envOr("PULSAR_PROBES", "/etc/pulsar-agent/probes.json"), "probe config JSON path")
+	kiwivmVEID := flag.String("kiwivm-veid", envOr("PULSAR_KIWIVM_VEID", ""), "optional BandwagonHost KiwiVM VEID for local traffic sync")
+	kiwivmAPIKey := flag.String("kiwivm-api-key", envOr("PULSAR_KIWIVM_API_KEY", ""), "optional BandwagonHost KiwiVM API key for local traffic sync")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -880,6 +1018,7 @@ func main() {
 	stop := make(chan struct{})
 	defer close(stop)
 	c.startProber(stop)
+	c.startKiwiVMSync(stop, *kiwivmVEID, *kiwivmAPIKey)
 
 	resolvedPushURL := strings.TrimSpace(*pushURL)
 	if resolvedPushURL != "" {

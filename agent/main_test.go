@@ -202,14 +202,52 @@ func TestProbeTCPAndMedian(t *testing.T) {
 	c.mu.Lock()
 	c.probes = []ProbeSample{{ID: 1, Name: "北京 电信 TCP", Type: "tcp", TS: 1, OK: true}}
 	c.probesSeq = 1
+	c.providerTraffic = &ProviderTraffic{Used: 1000, Limit: 2000, Multiplier: 1, NextReset: 1799235595, SyncedAt: 1790000000}
+	c.providerSeq = 1
 	c.mu.Unlock()
-	s1, seq1 := c.snapshotForPush()
-	if len(s1.Probes) != 1 || seq1 != 1 {
-		t.Fatalf("first snapshotForPush expected 1 probe/seq 1, got %d/%d", len(s1.Probes), seq1)
+	s1, seq1, pseq1 := c.snapshotForPush()
+	if len(s1.Probes) != 1 || seq1 != 1 || pseq1 != 1 || s1.ProviderTraffic == nil || s1.ProviderTraffic.Used != 1000 {
+		t.Fatalf("first snapshotForPush unexpected: probes=%d seq=%d pseq=%d pt=%+v", len(s1.Probes), seq1, pseq1, s1.ProviderTraffic)
 	}
-	c.markProbesSent(seq1)
-	s2, _ := c.snapshotForPush()
-	if len(s2.Probes) != 0 {
-		t.Fatalf("second snapshotForPush expected 0 probes after ack, got %d", len(s2.Probes))
+	c.markPushSent(seq1, pseq1)
+	s2, _, _ := c.snapshotForPush()
+	if len(s2.Probes) != 0 || s2.ProviderTraffic != nil {
+		t.Fatalf("second snapshotForPush expected 0 probes and nil provider_traffic after ack, got %d / %+v", len(s2.Probes), s2.ProviderTraffic)
+	}
+}
+
+func TestFetchKiwiVMServiceInfo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse form: %v", err)
+		}
+		switch r.Form.Get("veid") {
+		case "ok":
+			w.Header().Set("content-type", "application/json")
+			_, _ = w.Write([]byte(`{"error":0,"data_counter":1000,"plan_monthly_data":5000,"monthly_data_multiplier":2,"data_next_reset":1799235595}`))
+		case "apierr":
+			_, _ = w.Write([]byte(`{"error":788888,"message":"Authentication failure"}`))
+		default:
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("blocked"))
+		}
+	}))
+	defer srv.Close()
+
+	pt, err := fetchKiwiVMServiceInfo(context.Background(), srv.Client(), srv.URL, "ok", "secret", 1790000123)
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if pt.Used != 2000 || pt.Limit != 10000 || pt.Multiplier != 2 || pt.NextReset != 1799235595 || pt.SyncedAt != 1790000123 {
+		t.Fatalf("unexpected provider traffic: %+v", pt)
+	}
+	if _, err := fetchKiwiVMServiceInfo(context.Background(), srv.Client(), srv.URL, "apierr", "secret", 1); err == nil {
+		t.Fatalf("expected API error")
+	}
+	if _, err := fetchKiwiVMServiceInfo(context.Background(), srv.Client(), srv.URL, "blocked", "secret", 1); err == nil {
+		t.Fatalf("expected HTTP 403 error")
 	}
 }
