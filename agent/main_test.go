@@ -277,3 +277,15 @@ func TestApplyRemoteProbeConfigUpdatesIntervalAndProbes(t *testing.T) {
 		t.Fatalf("expected probeResetCh signal after remote config update")
 	}
 }
+
+func TestEnvOrAnyFallback(t *testing.T) {
+	t.Setenv("BWG_KIWIVM_VEID", "")
+	t.Setenv("PULSAR_KIWIVM_VEID", "legacy-veid")
+	if got := envOrAny("", "BWG_KIWIVM_VEID", "PULSAR_KIWIVM_VEID"); got != "legacy-veid" {
+		t.Fatalf("expected legacy fallback, got %q", got)
+	}
+	t.Setenv("BWG_KIWIVM_VEID", "new-veid")
+	if got := envOrAny("", "BWG_KIWIVM_VEID", "PULSAR_KIWIVM_VEID"); got != "new-veid" {
+		t.Fatalf("expected new BWG_KIWIVM_VEID to win, got %q", got)
+	}
+}

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Pulsar collector & 3-carrier TCP probe installer.
+# Pulsar collector & TCP probe installer.
 # Supports two modes:
 #   - Push mode (default when a token is provided): pushes metrics outbound
 #     over HTTPS to POST <origin>/api/report. Report interval and TCP probe
@@ -14,7 +14,7 @@ set -eu
 # read-only inside FROM scratch solely so statfs("/") and /etc/os-release work.
 # Falls back to a hardened systemd service. Zero Python required.
 #
-# Install / upgrade (interactive hidden token prompt):
+# Install / upgrade (interactive hidden token prompt on first install):
 #   curl -fsSL https://example.com/install.sh | sudo sh
 # Pull mode:
 #   curl -fsSL https://example.com/install.sh | sudo sh -s -- --listen 127.0.0.1:9100
@@ -26,12 +26,15 @@ UNSET_ORIGIN="__PULSAR""_ORIGIN__"
 BASE_URL="${PULSAR_URL:-$DEFAULT_ORIGIN}"
 LISTEN="127.0.0.1:9100"
 EXPLICIT_LISTEN=0
+EXPLICIT_TOKEN=0
+EXPLICIT_PUSH_URL=0
 MODE="auto"
 TOKEN="${PULSAR_TOKEN:-}"
+if [ -n "$TOKEN" ]; then
+  EXPLICIT_TOKEN=1
+fi
 TOKEN_STDIN=0
 PUSH_URL=""
-KIWIVM_VEID="${PULSAR_KIWIVM_VEID:-}"
-KIWIVM_API_KEY="${PULSAR_KIWIVM_API_KEY:-}"
 UPGRADE=0
 UNINSTALL=0
 CONFIG_DIR="/etc/pulsar-agent"
@@ -67,6 +70,58 @@ require_secure_url() {
   esac
 }
 
+need_root() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "Please run as root (e.g. via sudo)." >&2
+    exit 1
+  fi
+}
+
+read_env_var() {
+  key="$1"
+  [ -f "$ENV_FILE" ] || return 0
+  KEY="$key" awk '
+    BEGIN { k = ENVIRON["KEY"] "="; val = "" }
+    index($0, k) == 1 { val = substr($0, length(k) + 1) }
+    END { if (val != "") print val }
+  ' "$ENV_FILE" | tr -d '\r\n'
+}
+
+upsert_env_var() {
+  key="$1"
+  val="$2"
+  tmp="${ENV_FILE}.tmp.$$"
+  (
+    umask 077
+    KEY="$key" VAL="$val" awk '
+      BEGIN { k = ENVIRON["KEY"] "="; v = ENVIRON["VAL"]; found = 0 }
+      index($0, k) == 1 {
+        if (!found) { print k v; found = 1 }
+        next
+      }
+      { print }
+      END { if (!found) print k v }
+    ' "$ENV_FILE" > "$tmp"
+    mv "$tmp" "$ENV_FILE"
+  )
+  chmod 0600 "$ENV_FILE"
+}
+
+remove_env_var() {
+  key="$1"
+  tmp="${ENV_FILE}.tmp.$$"
+  (
+    umask 077
+    KEY="$key" awk '
+      BEGIN { k = ENVIRON["KEY"] "=" }
+      index($0, k) == 1 { next }
+      { print }
+    ' "$ENV_FILE" > "$tmp"
+    mv "$tmp" "$ENV_FILE"
+  )
+  chmod 0600 "$ENV_FILE"
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --mode)
@@ -94,16 +149,19 @@ while [ "$#" -gt 0 ]; do
     --push-url)
       require_arg "$@"
       PUSH_URL="$2"
+      EXPLICIT_PUSH_URL=1
       shift 2
       ;;
     --token)
       require_arg "$@"
       echo "Note: prefer --token-stdin or PULSAR_TOKEN env var so the token never appears in process arguments." >&2
       TOKEN="$2"
+      EXPLICIT_TOKEN=1
       shift 2
       ;;
     --token-stdin)
       TOKEN_STDIN=1
+      EXPLICIT_TOKEN=1
       shift
       ;;
     --upgrade)
@@ -121,92 +179,6 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ "$TOKEN_STDIN" -eq 1 ]; then
-  IFS= read -r TOKEN || true
-  TOKEN="$(strip_newlines "$TOKEN")"
-fi
-
-read_env_var() {
-  key="$1"
-  [ -f "$ENV_FILE" ] || return 0
-  awk -v k="$key=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$ENV_FILE" | tr -d '\r\n'
-}
-
-if [ "$UNINSTALL" -ne 1 ] && [ -f "$ENV_FILE" ] && [ "$(id -u)" -eq 0 ]; then
-  OLD_KIWIVM_VEID="$(read_env_var PULSAR_KIWIVM_VEID)"
-  OLD_KIWIVM_API_KEY="$(read_env_var PULSAR_KIWIVM_API_KEY)"
-  if [ -z "$KIWIVM_VEID" ] && [ -n "$OLD_KIWIVM_VEID" ]; then
-    KIWIVM_VEID="$OLD_KIWIVM_VEID"
-  fi
-  if [ -z "$KIWIVM_API_KEY" ] && [ -n "$OLD_KIWIVM_API_KEY" ]; then
-    KIWIVM_API_KEY="$OLD_KIWIVM_API_KEY"
-  fi
-fi
-
-if [ "$UNINSTALL" -ne 1 ] && { [ "$UPGRADE" -eq 1 ] || { [ -z "$TOKEN" ] && [ -f "$ENV_FILE" ]; }; }; then
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "Please run as root (e.g. via sudo)." >&2
-    exit 1
-  fi
-  if [ ! -f "$ENV_FILE" ]; then
-    echo "No existing pulsar-agent config found at ${ENV_FILE}." >&2
-    exit 1
-  fi
-  OLD_TOKEN="$(read_env_var PULSAR_TOKEN)"
-  OLD_PUSH_URL="$(read_env_var PULSAR_PUSH_URL)"
-  OLD_LISTEN="$(read_env_var PULSAR_LISTEN)"
-  if [ -z "$TOKEN" ] && [ -n "$OLD_TOKEN" ]; then
-    TOKEN="$OLD_TOKEN"
-  fi
-  if [ -z "$PUSH_URL" ] && [ -n "$OLD_PUSH_URL" ]; then
-    PUSH_URL="$OLD_PUSH_URL"
-  fi
-  if [ "$LISTEN" = "127.0.0.1:9100" ] && [ -n "$OLD_LISTEN" ]; then
-    LISTEN="$OLD_LISTEN"
-  fi
-  echo "Detected existing pulsar-agent config; upgrading in place while preserving credentials."
-elif [ "$UNINSTALL" -ne 1 ] && [ -z "$TOKEN" ] && [ "$EXPLICIT_LISTEN" -eq 0 ] && [ -t 2 ] && [ -r /dev/tty ]; then
-  printf '%s' "Enter node token (leave empty for pull mode): " >/dev/tty
-  OLD_STTY="$(stty -g </dev/tty 2>/dev/null || true)"
-  if [ -n "$OLD_STTY" ]; then
-    stty -echo </dev/tty 2>/dev/null || true
-  fi
-  IFS= read -r TOKEN </dev/tty || true
-  if [ -n "$OLD_STTY" ]; then
-    stty "$OLD_STTY" </dev/tty 2>/dev/null || true
-  fi
-  printf '\n' >/dev/tty
-  TOKEN="$(printf '%s' "$TOKEN" | tr -d ' \t\r\n')"
-fi
-
-BASE_URL="$(strip_newlines "${BASE_URL%/}")"
-PUSH_URL="$(strip_newlines "$PUSH_URL")"
-TOKEN="$(strip_newlines "$TOKEN")"
-LISTEN="$(strip_newlines "$LISTEN")"
-KIWIVM_VEID="$(strip_newlines "$KIWIVM_VEID")"
-KIWIVM_API_KEY="$(strip_newlines "$KIWIVM_API_KEY")"
-
-if [ "$UNINSTALL" -ne 1 ]; then
-  if [ -z "$BASE_URL" ] || [ "$BASE_URL" = "$UNSET_ORIGIN" ]; then
-    echo "Missing --url or PULSAR_URL (this script is normally served dynamically by Pulsar Worker)." >&2
-    exit 1
-  fi
-  require_secure_url "download URL" "$BASE_URL"
-fi
-if [ -n "$TOKEN" ]; then
-  if [ -z "$PUSH_URL" ]; then
-    PUSH_URL="${BASE_URL}/api/report"
-  fi
-  require_secure_url "push URL" "$PUSH_URL"
-fi
-
-need_root() {
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "Please run as root (e.g. via sudo)." >&2
-    exit 1
-  fi
-}
-
 cleanup_docker() {
   if command -v docker >/dev/null 2>&1; then
     docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
@@ -223,8 +195,9 @@ cleanup_systemd() {
   fi
 }
 
+need_root
+
 if [ "$UNINSTALL" -eq 1 ]; then
-  need_root
   cleanup_docker
   cleanup_systemd
   rm -f "$BIN_PATH"
@@ -233,7 +206,82 @@ if [ "$UNINSTALL" -eq 1 ]; then
   exit 0
 fi
 
-need_root
+if [ "$TOKEN_STDIN" -eq 1 ]; then
+  IFS= read -r TOKEN || true
+  TOKEN="$(strip_newlines "$TOKEN")"
+fi
+
+ENV_EXISTS=0
+if [ -f "$ENV_FILE" ]; then
+  ENV_EXISTS=1
+fi
+
+if [ "$UPGRADE" -eq 1 ] && [ "$ENV_EXISTS" -ne 1 ]; then
+  echo "No existing pulsar-agent config found at ${ENV_FILE}." >&2
+  exit 1
+fi
+
+ENV_ACTION="keep"
+if [ "$ENV_EXISTS" -eq 1 ]; then
+  OLD_TOKEN="$(read_env_var PULSAR_TOKEN)"
+  OLD_PUSH_URL="$(read_env_var PULSAR_PUSH_URL)"
+  OLD_LISTEN="$(read_env_var PULSAR_LISTEN)"
+  if [ "$EXPLICIT_TOKEN" -eq 1 ] || [ "$EXPLICIT_PUSH_URL" -eq 1 ] || [ "$EXPLICIT_LISTEN" -eq 1 ]; then
+    ENV_ACTION="patch"
+    if [ "$EXPLICIT_LISTEN" -eq 1 ] && [ "$EXPLICIT_TOKEN" -eq 0 ] && [ "$EXPLICIT_PUSH_URL" -eq 0 ]; then
+      TOKEN=""
+      PUSH_URL=""
+    else
+      if [ -z "$TOKEN" ] && [ -n "$OLD_TOKEN" ]; then
+        TOKEN="$OLD_TOKEN"
+      fi
+      if [ -z "$PUSH_URL" ] && [ -n "$OLD_PUSH_URL" ]; then
+        PUSH_URL="$OLD_PUSH_URL"
+      fi
+    fi
+    echo "Updating pulsar-agent settings in place while preserving other variables in ${ENV_FILE}."
+  else
+    TOKEN="$OLD_TOKEN"
+    PUSH_URL="$OLD_PUSH_URL"
+    if [ -n "$OLD_LISTEN" ]; then
+      LISTEN="$OLD_LISTEN"
+    fi
+    echo "Detected existing ${ENV_FILE}; upgrading binary in place without modifying agent.env."
+  fi
+else
+  ENV_ACTION="create"
+  if [ -z "$TOKEN" ] && [ "$EXPLICIT_LISTEN" -eq 0 ] && [ -t 2 ] && [ -r /dev/tty ]; then
+    printf '%s' "Enter node token (leave empty for pull mode): " >/dev/tty
+    OLD_STTY="$(stty -g </dev/tty 2>/dev/null || true)"
+    if [ -n "$OLD_STTY" ]; then
+      stty -echo </dev/tty 2>/dev/null || true
+    fi
+    IFS= read -r TOKEN </dev/tty || true
+    if [ -n "$OLD_STTY" ]; then
+      stty "$OLD_STTY" </dev/tty 2>/dev/null || true
+    fi
+    printf '\n' >/dev/tty
+    TOKEN="$(printf '%s' "$TOKEN" | tr -d ' \t\r\n')"
+  fi
+fi
+
+BASE_URL="$(strip_newlines "${BASE_URL%/}")"
+PUSH_URL="$(strip_newlines "$PUSH_URL")"
+TOKEN="$(strip_newlines "$TOKEN")"
+LISTEN="$(strip_newlines "$LISTEN")"
+
+if [ -z "$BASE_URL" ] || [ "$BASE_URL" = "$UNSET_ORIGIN" ]; then
+  echo "Missing --url or PULSAR_URL (this script is normally served dynamically by Pulsar Worker)." >&2
+  exit 1
+fi
+require_secure_url "download URL" "$BASE_URL"
+
+if [ -n "$TOKEN" ]; then
+  if [ -z "$PUSH_URL" ]; then
+    PUSH_URL="${BASE_URL}/api/report"
+  fi
+  require_secure_url "push URL" "$PUSH_URL"
+fi
 
 detect_arch() {
   case "$(uname -m)" in
@@ -266,7 +314,7 @@ verify_sha256() {
 ARCH="$(detect_arch)"
 ASSET="pulsar-agent-linux-${ARCH}"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+trap 'rm -rf "$TMP_DIR" "${ENV_FILE}.tmp.$$"' EXIT
 
 echo "Downloading ${ASSET} from ${BASE_URL}..."
 curl -fsSL "${BASE_URL}/agent/${ASSET}" -o "${TMP_DIR}/pulsar-agent"
@@ -293,28 +341,36 @@ if [ -z "$TOKEN" ] && [ ! -f "$CONFIG_FILE" ]; then
   install -m 0644 "${TMP_DIR}/probes.default.json" "$CONFIG_FILE"
 fi
 
-# Write secrets to a 0600 env file inside a subshell so umask 077 never leaks.
-(
-  umask 077
-  if [ -n "$TOKEN" ]; then
-    cat > "$ENV_FILE" <<EOF
+if [ "$ENV_ACTION" = "create" ]; then
+  (
+    umask 077
+    if [ -n "$TOKEN" ]; then
+      cat > "$ENV_FILE" <<EOF
 PULSAR_PUSH_URL=${PUSH_URL}
 PULSAR_TOKEN=${TOKEN}
 EOF
-  else
-    cat > "$ENV_FILE" <<EOF
+    else
+      cat > "$ENV_FILE" <<EOF
 PULSAR_LISTEN=${LISTEN}
 PULSAR_PROBES=${CONFIG_FILE}
 EOF
+    fi
+  )
+  chmod 0600 "$ENV_FILE"
+elif [ "$ENV_ACTION" = "patch" ]; then
+  if [ -n "$TOKEN" ]; then
+    upsert_env_var PULSAR_PUSH_URL "$PUSH_URL"
+    upsert_env_var PULSAR_TOKEN "$TOKEN"
+    remove_env_var PULSAR_LISTEN
+  else
+    upsert_env_var PULSAR_LISTEN "$LISTEN"
+    upsert_env_var PULSAR_PROBES "$CONFIG_FILE"
+    remove_env_var PULSAR_PUSH_URL
+    remove_env_var PULSAR_TOKEN
   fi
-  if [ -n "$KIWIVM_VEID" ] && [ -n "$KIWIVM_API_KEY" ]; then
-    cat >> "$ENV_FILE" <<EOF
-PULSAR_KIWIVM_VEID=${KIWIVM_VEID}
-PULSAR_KIWIVM_API_KEY=${KIWIVM_API_KEY}
-EOF
-  fi
-)
-chmod 0600 "$ENV_FILE"
+else
+  chmod 0600 "$ENV_FILE"
+fi
 
 USE_DOCKER=0
 if [ "$MODE" = "docker" ]; then

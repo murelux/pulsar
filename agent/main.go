@@ -974,8 +974,8 @@ func main() {
 	procDir := flag.String("proc", envOr("PULSAR_PROC", "/proc"), "procfs directory")
 	rootDir := flag.String("root", envOr("PULSAR_ROOT", "/"), "root filesystem directory for disk/os-release")
 	probesPath := flag.String("probes", envOr("PULSAR_PROBES", "/etc/pulsar-agent/probes.json"), "probe config JSON path (pull mode only)")
-	kiwivmVEID := flag.String("kiwivm-veid", envOr("PULSAR_KIWIVM_VEID", ""), "optional BandwagonHost KiwiVM VEID for local traffic sync")
-	kiwivmAPIKey := flag.String("kiwivm-api-key", envOr("PULSAR_KIWIVM_API_KEY", ""), "optional BandwagonHost KiwiVM API key for local traffic sync")
+	kiwivmVEID := flag.String("bwg-kiwivm-veid", envOrAny("", "BWG_KIWIVM_VEID", "PULSAR_KIWIVM_VEID"), "optional BandwagonHost KiwiVM VEID for local traffic sync")
+	kiwivmAPIKey := flag.String("bwg-kiwivm-api-key", envOrAny("", "BWG_KIWIVM_API_KEY", "PULSAR_KIWIVM_API_KEY"), "optional BandwagonHost KiwiVM API key for local traffic sync")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -1031,6 +1031,15 @@ func main() {
 func envOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
+	}
+	return fallback
+}
+
+func envOrAny(fallback string, keys ...string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
 	}
 	return fallback
 }

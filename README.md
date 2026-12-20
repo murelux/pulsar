@@ -33,7 +33,7 @@ curl -fsSL https://status.example.com/install.sh | sudo sh
 ```
 
 - **First install**: paste the token from `/admin` at the hidden prompt (not saved in shell history).
-- **Upgrade**: re-run the same command to upgrade in place while keeping your token and optional KiwiVM credentials. Report interval and TCP probe targets hot-reload from `/admin`.
+- **Upgrade**: re-run the same command to upgrade in place without modifying or overwriting `/etc/pulsar-agent/agent.env` (token, provider credentials, and custom variables stay untouched). Report interval and TCP probe targets hot-reload from `/admin`.
 - **Uninstall**: `curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --uninstall`
 
 <details>
@@ -41,7 +41,7 @@ curl -fsSL https://status.example.com/install.sh | sudo sh
 
 | Option | Effect |
 | --- | --- |
-| `--upgrade` | Force in-place upgrade while preserving credentials |
+| `--upgrade` | Force in-place upgrade without modifying `agent.env` |
 | `--token-stdin` | Read node token from stdin |
 | `--mode docker\|systemd` | Force Docker or systemd mode (default `auto`) |
 | `--url https://...` | Override panel origin |
@@ -56,8 +56,8 @@ curl -fsSL https://status.example.com/install.sh | sudo sh
 | `PULSAR_TOKEN` | Push mode | Node token copied from `/admin` |
 | `PULSAR_LISTEN` | Pull mode | Loopback address (default `127.0.0.1:9100`) when push URL is empty |
 | `PULSAR_PROBES` | Pull mode | Local probe file (default `/etc/pulsar-agent/probes.json`); push mode uses `/admin` |
-| `PULSAR_KIWIVM_VEID` | Pair with API key | BandwagonHost VEID; local sync starts only when both VEID and API key are set |
-| `PULSAR_KIWIVM_API_KEY` | Pair with VEID | BandwagonHost API key; local sync starts only when both VEID and API key are set |
+| `BWG_KIWIVM_VEID` | Pair with API key | BandwagonHost VEID; local sync starts only when both VEID and API key are set |
+| `BWG_KIWIVM_API_KEY` | Pair with VEID | BandwagonHost API key; local sync starts only when both VEID and API key are set |
 
 </details>
 
@@ -90,10 +90,10 @@ sudo systemctl enable --now pulsar-agent
 <details>
 <summary>Optional: BandwagonHost (KiwiVM) local traffic sync</summary>
 
-Because `api.64clouds.com` sits behind Cloudflare WAF and may return HTTP `403` to Workers, `pulsar-agent` (`v0.1.1+`) queries KiwiVM directly from the VPS every 10 minutes (2-minute retry on error) and reports billing traffic via `/api/report`. Set both `PULSAR_KIWIVM_VEID` and `PULSAR_KIWIVM_API_KEY`; local sync starts only when both values are present.
+Because `api.64clouds.com` sits behind Cloudflare WAF and may return HTTP `403` to Workers, `pulsar-agent` (`v0.1.1+`) queries KiwiVM directly from the VPS every 10 minutes (2-minute retry on error) and reports billing traffic via `/api/report`. Set both `BWG_KIWIVM_VEID` and `BWG_KIWIVM_API_KEY` (legacy `PULSAR_KIWIVM_*` stays supported); local sync starts only when both values are present.
 
 ```bash
-printf 'PULSAR_KIWIVM_VEID=<VEID>\nPULSAR_KIWIVM_API_KEY=<API_KEY>\n' | sudo tee -a /etc/pulsar-agent/agent.env >/dev/null
+printf 'BWG_KIWIVM_VEID=<VEID>\nBWG_KIWIVM_API_KEY=<API_KEY>\n' | sudo tee -a /etc/pulsar-agent/agent.env >/dev/null
 sudo systemctl restart pulsar-agent   # or: sudo docker restart pulsar-agent
 ```
 
