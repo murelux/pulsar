@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestParsers(t *testing.T) {
@@ -52,8 +53,7 @@ veth12: 300 3 0 0 0 0 0 0 400 4 0 0 0 0 0 0
 	}
 }
 
-func TestTCPAndUDPDNSProbes(t *testing.T) {
-	// Local TCP listener
+func TestTCPProbeAndNormalization(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("tcp listen: %v", err)
@@ -73,26 +73,17 @@ func TestTCPAndUDPDNSProbes(t *testing.T) {
 		t.Fatalf("expected tcp probe success, got ok=%v ms=%f", ok, ms)
 	}
 
-	// Local mock UDP DNS server
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("udp listen: %v", err)
-	}
-	defer pc.Close()
-	go func() {
-		buf := make([]byte, 512)
-		n, addr, err := pc.ReadFrom(buf)
-		if err != nil || n < 12 {
-			return
-		}
-		resp := make([]byte, 12)
-		copy(resp[:2], buf[:2])
-		binary.BigEndian.PutUint16(resp[2:4], 0x8180)
-		_, _ = pc.WriteTo(resp, addr)
-	}()
-	ums, uok := probeUDPDNS(pc.LocalAddr().String(), time.Second)
-	if !uok || ums < 0 {
-		t.Fatalf("expected udp dns probe success, got ok=%v ms=%f", uok, ums)
+	norm := normalizeProbeConfig(ProbeConfigFile{
+		ReportIntervalSeconds: 10,
+		IntervalSeconds:       30,
+		TimeoutMS:             1500,
+		Probes: []ProbeTarget{
+			{ID: 1, Name: "TCP", Type: "tcp", Target: ln.Addr().String()},
+			{ID: 2, Name: "Legacy UDP", Type: "udp-dns", Target: "1.1.1.1:53"},
+		},
+	})
+	if len(norm.Probes) != 1 || norm.Probes[0].Type != "tcp" {
+		t.Fatalf("expected only tcp probe after normalization, got %+v", norm.Probes)
 	}
 }
 
@@ -229,7 +220,7 @@ func TestFetchKiwiVMServiceInfo(t *testing.T) {
 			w.Header().Set("content-type", "application/json")
 			_, _ = w.Write([]byte(`{"error":0,"data_counter":1000,"plan_monthly_data":5000,"monthly_data_multiplier":2,"data_next_reset":1799235595}`))
 		case "apierr":
-			_, _ = w.Write([]byte(`{"error":788888,"message":"Authentication failure"}`))
+			_, _ = w.Write([]byte(`{"error":788888,"message":"Authentication failure for veid_secret_99 and super_secret_key"}`))
 		default:
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte("blocked"))
@@ -244,10 +235,45 @@ func TestFetchKiwiVMServiceInfo(t *testing.T) {
 	if pt.Used != 2000 || pt.Limit != 10000 || pt.Multiplier != 2 || pt.NextReset != 1799235595 || pt.SyncedAt != 1790000123 {
 		t.Fatalf("unexpected provider traffic: %+v", pt)
 	}
-	if _, err := fetchKiwiVMServiceInfo(context.Background(), srv.Client(), srv.URL, "apierr", "secret", 1); err == nil {
+	_, err = fetchKiwiVMServiceInfo(context.Background(), srv.Client(), srv.URL, "apierr", "super_secret_key", 1)
+	if err == nil {
 		t.Fatalf("expected API error")
+	}
+	if strings.Contains(err.Error(), "super_secret_key") || strings.Contains(err.Error(), "apierr") {
+		t.Fatalf("expected API key and VEID to be redacted from error, got %q", err.Error())
+	}
+	if got := redactSecrets("failed with veid_secret_99 and super_secret_key", "veid_secret_99", "super_secret_key"); strings.Contains(got, "veid_secret_99") || strings.Contains(got, "super_secret_key") {
+		t.Fatalf("redactSecrets leaked credentials: %q", got)
+	}
+	longCN := strings.Repeat("错误", 120) + "super_secret_key"
+	truncated := redactSecrets(longCN, "super_secret_key")
+	if !utf8.ValidString(truncated) || len([]rune(truncated)) != 200 || strings.Contains(truncated, "super_secret_key") {
+		t.Fatalf("redactSecrets UTF-8 truncation failed: valid=%v runes=%d", utf8.ValidString(truncated), len([]rune(truncated)))
 	}
 	if _, err := fetchKiwiVMServiceInfo(context.Background(), srv.Client(), srv.URL, "blocked", "secret", 1); err == nil {
 		t.Fatalf("expected HTTP 403 error")
+	}
+}
+
+func TestApplyRemoteProbeConfigUpdatesIntervalAndProbes(t *testing.T) {
+	c := newCollector(t.TempDir(), t.TempDir(), ProbeConfigFile{})
+	if len(c.probeCfg.Probes) != 0 {
+		t.Fatalf("push mode collector should start with zero local probes")
+	}
+	c.applyRemoteProbeConfig("abcd1234", ProbeConfigFile{
+		ReportIntervalSeconds: 5,
+		IntervalSeconds:       30,
+		TimeoutMS:             1200,
+		Probes: []ProbeTarget{
+			{ID: 1, Name: "北京 电信 TCP", Type: "tcp", Target: "127.0.0.1:80"},
+		},
+	})
+	if c.getReportInterval() != 5*time.Second || c.getProbesVersion() != "abcd1234" {
+		t.Fatalf("expected remote config applied, got interval=%v version=%q", c.getReportInterval(), c.getProbesVersion())
+	}
+	select {
+	case <-c.probeResetCh:
+	default:
+		t.Fatalf("expected probeResetCh signal after remote config update")
 	}
 }

@@ -94,7 +94,7 @@ export function searchNodes(nodes: Node[], query: string): Node[] {
   return nodes.filter((n) => {
     const text = [
       n.name, n.group, n.country, n.country && countryName(n.country), n.os, n.arch, n.virt, n.public_remark,
-      n.remark, n.hostname, n.ip,
+      n.remark, n.hostname,
     ].filter(Boolean).join("\n").toLowerCase()
     return words.every((word) => text.includes(word))
   })
@@ -118,7 +118,6 @@ export const STATUSES = [
   ["offline", "离线"],
   ["traffic", "流量预警"],
   ["expiring", "即将到期"],
-  ["private", "不公开"],
 ] as const
 export type Status = (typeof STATUSES)[number][0]
 
@@ -139,8 +138,6 @@ export function hasStatus(n: Node, status: Status): boolean {
       const days = n.expires_in !== undefined ? n.expires_in : daysUntil(n.expires_at)
       return days !== null && days <= EXPIRY_WARN
     }
-    case "private":
-      return n.public === false
   }
 }
 

@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -53,7 +51,7 @@ type ProbeConfigFile struct {
 type ProbeTarget struct {
 	ID     int    `json:"id"`
 	Name   string `json:"name"`
-	Type   string `json:"type"` // "tcp" | "udp-dns"
+	Type   string `json:"type"` // "tcp"
 	Target string `json:"target"`
 }
 
@@ -114,6 +112,7 @@ type collector struct {
 	probesVersion   string
 	reportInterval  time.Duration
 	dnsCache        map[string]dnsCacheEntry
+	probeResetCh    chan struct{}
 
 	staticOnce sync.Once
 	osName     string
@@ -143,6 +142,7 @@ func newCollector(procDir, rootDir string, probeCfg ProbeConfigFile) *collector 
 		probeCfg:       probeCfg,
 		reportInterval: time.Duration(reportSec) * time.Second,
 		dnsCache:       make(map[string]dnsCacheEntry),
+		probeResetCh:   make(chan struct{}, 1),
 	}
 }
 
@@ -505,53 +505,6 @@ func probeTCP(target string, timeout time.Duration) (float64, bool) {
 	return probeTCPWithResolver(target, timeout, resolveTargetIP)
 }
 
-func buildDNSQuery(domain string) ([]byte, uint16) {
-	var idBuf [2]byte
-	_, _ = rand.Read(idBuf[:])
-	txID := binary.BigEndian.Uint16(idBuf[:])
-	var buf bytes.Buffer
-	_ = binary.Write(&buf, binary.BigEndian, txID)
-	// Standard recursive query, QDCOUNT=1
-	buf.Write([]byte{0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00})
-	for _, label := range strings.Split(strings.TrimSuffix(domain, "."), ".") {
-		if len(label) == 0 || len(label) > 63 {
-			continue
-		}
-		buf.WriteByte(byte(len(label)))
-		buf.WriteString(label)
-	}
-	buf.Write([]byte{0x00, 0x00, 0x01, 0x00, 0x01}) // QTYPE=A, QCLASS=IN
-	return buf.Bytes(), txID
-}
-
-func probeUDPDNS(target string, timeout time.Duration) (float64, bool) {
-	query, txID := buildDNSQuery("example.com")
-	conn, err := net.DialTimeout("udp", target, timeout)
-	if err != nil {
-		return 0, false
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	start := time.Now()
-	if _, err := conn.Write(query); err != nil {
-		return 0, false
-	}
-	resp := make([]byte, 512)
-	n, err := conn.Read(resp)
-	if err != nil || n < 12 {
-		return 0, false
-	}
-	if binary.BigEndian.Uint16(resp[:2]) != txID {
-		return 0, false
-	}
-	// QR bit must be 1 (response).
-	if resp[2]&0x80 == 0 {
-		return 0, false
-	}
-	ms := float64(time.Since(start).Microseconds()) / 1000.0
-	return round2(ms), true
-}
-
 func round2(v float64) float64 {
 	return float64(int64(v*100+0.5)) / 100.0
 }
@@ -578,18 +531,11 @@ func (c *collector) runProbesOnce() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			var ms float64
-			var ok bool
-			switch strings.ToLower(target.Type) {
-			case "udp-dns", "udp":
-				ms, ok = probeUDPDNS(target.Target, timeout)
-			default:
-				ms, ok = probeTCPWithResolver(target.Target, timeout, c.resolveCached)
-			}
+			ms, ok := probeTCPWithResolver(target.Target, timeout, c.resolveCached)
 			sample := ProbeSample{
 				ID:   target.ID,
 				Name: target.Name,
-				Type: target.Type,
+				Type: "tcp",
 				TS:   time.Now().Unix(),
 				OK:   ok,
 			}
@@ -647,35 +593,52 @@ type kiwiVMResponse struct {
 	DataNextReset         int64  `json:"data_next_reset"`
 }
 
+func redactSecrets(msg string, secrets ...string) string {
+	out := strings.TrimSpace(msg)
+	for _, s := range secrets {
+		s = strings.TrimSpace(s)
+		if len(s) >= 4 {
+			out = strings.ReplaceAll(out, s, "[redacted]")
+		}
+	}
+	runes := []rune(out)
+	if len(runes) > 200 {
+		out = string(runes[:200])
+	}
+	return out
+}
+
 func fetchKiwiVMServiceInfo(ctx context.Context, client *http.Client, endpoint, veid, apiKey string, nowSec int64) (ProviderTraffic, error) {
+	cleanVeid := strings.TrimSpace(veid)
+	cleanKey := strings.TrimSpace(apiKey)
 	form := url.Values{}
-	form.Set("veid", strings.TrimSpace(veid))
-	form.Set("api_key", strings.TrimSpace(apiKey))
+	form.Set("veid", cleanVeid)
+	form.Set("api_key", cleanKey)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return ProviderTraffic{}, err
+		return ProviderTraffic{}, fmt.Errorf("%s", redactSecrets(err.Error(), cleanVeid, cleanKey))
 	}
 	req.Header.Set("content-type", "application/x-www-form-urlencoded")
 	req.Header.Set("accept", "application/json")
 	req.Header.Set("user-agent", "pulsar-agent/"+version)
 	resp, err := client.Do(req)
 	if err != nil {
-		return ProviderTraffic{}, err
+		return ProviderTraffic{}, fmt.Errorf("%s", redactSecrets(err.Error(), cleanVeid, cleanKey))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return ProviderTraffic{}, err
+		return ProviderTraffic{}, fmt.Errorf("%s", redactSecrets(err.Error(), cleanVeid, cleanKey))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return ProviderTraffic{}, fmt.Errorf("KiwiVM HTTP %d", resp.StatusCode)
 	}
 	var parsed kiwiVMResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return ProviderTraffic{}, fmt.Errorf("KiwiVM invalid JSON: %w", err)
+		return ProviderTraffic{}, fmt.Errorf("KiwiVM invalid JSON: %s", redactSecrets(err.Error(), cleanVeid, cleanKey))
 	}
 	if parsed.Error != 0 {
-		msg := strings.TrimSpace(parsed.Message)
+		msg := redactSecrets(parsed.Message, cleanVeid, cleanKey)
 		if msg == "" {
 			msg = fmt.Sprintf("error %d", parsed.Error)
 		}
@@ -708,8 +671,9 @@ func (c *collector) startKiwiVMSync(stop <-chan struct{}, veid, apiKey string) {
 		traffic, err := fetchKiwiVMServiceInfo(ctx, client, kiwiVMDefaultEndpoint, veid, apiKey, nowSec)
 		c.mu.Lock()
 		if err != nil {
+			safeErr := redactSecrets(err.Error(), veid, apiKey)
 			prev := c.providerTraffic
-			next := ProviderTraffic{Error: err.Error()}
+			next := ProviderTraffic{Error: safeErr}
 			if prev != nil {
 				next.Used = prev.Used
 				next.Limit = prev.Limit
@@ -720,7 +684,7 @@ func (c *collector) startKiwiVMSync(stop <-chan struct{}, veid, apiKey string) {
 			c.providerTraffic = &next
 			c.providerSeq++
 			c.mu.Unlock()
-			log.Printf("kiwivm sync failed: %v", err)
+			log.Printf("kiwivm sync failed: %s", safeErr)
 			return false
 		}
 		c.providerTraffic = &traffic
@@ -775,7 +739,12 @@ func (c *collector) applyRemoteProbeConfig(ver string, raw ProbeConfigFile) {
 	c.dnsCache = make(map[string]dnsCacheEntry)
 	c.mu.Unlock()
 	log.Printf("updated config from server (version=%s, report=%ds, probe=%ds, targets=%d)", ver, clean.ReportIntervalSeconds, clean.IntervalSeconds, len(clean.Probes))
-	go c.runProbesOnce()
+	if c.probeResetCh != nil {
+		select {
+		case c.probeResetCh <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (c *collector) startProber(stop <-chan struct{}) {
@@ -786,13 +755,16 @@ func (c *collector) startProber(stop <-chan struct{}) {
 			intervalSec := c.probeCfg.IntervalSeconds
 			c.mu.RUnlock()
 			if intervalSec < 5 {
-				intervalSec = 30
+				intervalSec = 60
 			}
 			timer := time.NewTimer(time.Duration(intervalSec) * time.Second)
 			select {
 			case <-stop:
 				timer.Stop()
 				return
+			case <-c.probeResetCh:
+				timer.Stop()
+				c.runProbesOnce()
 			case <-timer.C:
 				c.runProbesOnce()
 			}
@@ -826,7 +798,7 @@ func normalizeProbeConfig(cfg ProbeConfigFile) ProbeConfigFile {
 			log.Printf("probe config exceeds max %d targets; truncating", maxProbes)
 			break
 		}
-		if p.Type != "tcp" && p.Type != "udp-dns" {
+		if p.Type != "tcp" {
 			log.Printf("skipping probe %d (%q): unsupported type %q", p.ID, p.Name, p.Type)
 			continue
 		}
@@ -999,10 +971,9 @@ func main() {
 	pushURL := flag.String("push-url", envOr("PULSAR_PUSH_URL", ""), "HTTPS report endpoint URL (enables push mode)")
 	token := flag.String("token", envOr("PULSAR_TOKEN", ""), "node Bearer token for push mode")
 	tokenFile := flag.String("token-file", envOr("PULSAR_TOKEN_FILE", ""), "file containing node Bearer token for push mode")
-	intervalSec := flag.Int("interval", envIntOr("PULSAR_INTERVAL", 15), "push interval in seconds (min 1)")
 	procDir := flag.String("proc", envOr("PULSAR_PROC", "/proc"), "procfs directory")
 	rootDir := flag.String("root", envOr("PULSAR_ROOT", "/"), "root filesystem directory for disk/os-release")
-	probesPath := flag.String("probes", envOr("PULSAR_PROBES", "/etc/pulsar-agent/probes.json"), "probe config JSON path")
+	probesPath := flag.String("probes", envOr("PULSAR_PROBES", "/etc/pulsar-agent/probes.json"), "probe config JSON path (pull mode only)")
 	kiwivmVEID := flag.String("kiwivm-veid", envOr("PULSAR_KIWIVM_VEID", ""), "optional BandwagonHost KiwiVM VEID for local traffic sync")
 	kiwivmAPIKey := flag.String("kiwivm-api-key", envOr("PULSAR_KIWIVM_API_KEY", ""), "optional BandwagonHost KiwiVM API key for local traffic sync")
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -1013,14 +984,18 @@ func main() {
 		return
 	}
 
-	probeCfg := loadProbeConfig(*probesPath)
+	resolvedPushURL := strings.TrimSpace(*pushURL)
+	var probeCfg ProbeConfigFile
+	if resolvedPushURL == "" {
+		// Pull mode has no server backchannel, so probe targets come from local probes.json.
+		probeCfg = loadProbeConfig(*probesPath)
+	}
 	c := newCollector(*procDir, *rootDir, probeCfg)
 	stop := make(chan struct{})
 	defer close(stop)
 	c.startProber(stop)
 	c.startKiwiVMSync(stop, *kiwivmVEID, *kiwivmAPIKey)
 
-	resolvedPushURL := strings.TrimSpace(*pushURL)
 	if resolvedPushURL != "" {
 		if err := validatePushURL(resolvedPushURL); err != nil {
 			log.Fatalf("%v", err)
@@ -1029,13 +1004,10 @@ func main() {
 		if resolvedToken == "" {
 			log.Fatalf("push mode requires --token / PULSAR_TOKEN or --token-file / PULSAR_TOKEN_FILE")
 		}
-		if *intervalSec < 1 {
-			*intervalSec = 1
-		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		log.Printf("pulsar-agent %s pushing to %s every %ds (probes=%d)", version, resolvedPushURL, *intervalSec, len(probeCfg.Probes))
-		runPushLoop(ctx, c, resolvedPushURL, resolvedToken, time.Duration(*intervalSec)*time.Second)
+		log.Printf("pulsar-agent %s pushing to %s (interval and probes managed by /admin)", version, resolvedPushURL)
+		runPushLoop(ctx, c, resolvedPushURL, resolvedToken, 15*time.Second)
 		return
 	}
 
@@ -1059,15 +1031,6 @@ func main() {
 func envOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
-	}
-	return fallback
-}
-
-func envIntOr(key string, fallback int) int {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
 	}
 	return fallback
 }

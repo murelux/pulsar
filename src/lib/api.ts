@@ -75,7 +75,6 @@ export type Node = {
   day_tx: number
   /** Panel only. */
   hostname?: string
-  ip?: string
   remark?: string
 }
 

@@ -46,8 +46,8 @@ jobs:
           (cd agent && go test -v ./...)
           (cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/pulsar-bin/pulsar-agent-amd64 .)
           (cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/pulsar-bin/pulsar-agent-arm64 .)
-          sh agent/deb/build-deb.sh "$VER" amd64 /tmp/pulsar-bin/pulsar-agent-amd64 agent/probes.default.json /tmp/pulsar-deb
-          sh agent/deb/build-deb.sh "$VER" arm64 /tmp/pulsar-bin/pulsar-agent-arm64 agent/probes.default.json /tmp/pulsar-deb
+          sh agent/deb/build-deb.sh "$VER" amd64 /tmp/pulsar-bin/pulsar-agent-amd64 public/agent/probes.default.json /tmp/pulsar-deb
+          sh agent/deb/build-deb.sh "$VER" arm64 /tmp/pulsar-bin/pulsar-agent-arm64 public/agent/probes.default.json /tmp/pulsar-deb
 
       - name: Import APT GPG signing key
         id: gpg

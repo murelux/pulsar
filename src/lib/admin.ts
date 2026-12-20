@@ -85,9 +85,6 @@ export type AdminNode = {
   traffic_reset_day: number
   has_token: boolean
   vpc_binding: string
-  provider: "" | "kiwivm"
-  provider_veid: string
-  has_provider_api_key: boolean
   provider_traffic: ProviderTraffic | null
   last_seen: number
   agent_version: string
@@ -128,8 +125,6 @@ export type AdminSettings = {
     show_toolbar: boolean
     show_price: boolean
     show_cost: boolean
-    primary_currency: "CNY" | "USD" | "TWD" | "GBP" | "EUR" | "JPY" | "KRW"
-    secondary_currency: "CNY" | "USD" | "TWD" | "GBP" | "EUR" | "JPY" | "KRW"
     live_rates: boolean
     show_ping: boolean
     ping_hours: "1" | "6" | "24"
@@ -173,5 +168,3 @@ export const adminDeleteNode = (id: number) =>
   req<{ ok: boolean }>(`/api/admin/nodes/${id}`, { method: "DELETE" })
 export const adminRegenToken = (id: number) =>
   req<{ node: AdminNode; token: string }>(`/api/admin/nodes/${id}/token`, { method: "POST" })
-export const adminSyncNodeProvider = (id: number) =>
-  req<AdminNode>(`/api/admin/nodes/${id}/sync`, { method: "POST" })

@@ -22,8 +22,8 @@ jobs:
           cache-dependency-path: agent/go.mod
       - if: startsWith(github.ref, 'refs/tags/')
         run: |
-          V=v$(bun -e 'console.log((await Bun.file("theme.json").json()).version)')
-          [ "$GITHUB_REF_NAME" = "$V" ] || { echo "::error::tag $GITHUB_REF_NAME, theme.json $V"; exit 1; }
+          V=v$(bun -e 'console.log((await Bun.file("package.json").json()).version)')
+          [ "$GITHUB_REF_NAME" = "$V" ] || { echo "::error::tag $GITHUB_REF_NAME, package.json $V"; exit 1; }
       - name: Install dpkg tools
         run: |
           sudo apt-get update -qq
@@ -38,8 +38,8 @@ jobs:
         run: |
           AGENT_VER="$(sed -n 's/^const version = "\([^"]*\)".*/\1/p' agent/main.go | head -n1)"
           mkdir -p /tmp/pulsar-deb
-          sh agent/deb/build-deb.sh "$AGENT_VER" amd64 public/agent/pulsar-agent-linux-amd64 agent/probes.default.json /tmp/pulsar-deb
-          sh agent/deb/build-deb.sh "$AGENT_VER" arm64 public/agent/pulsar-agent-linux-arm64 agent/probes.default.json /tmp/pulsar-deb
+          sh agent/deb/build-deb.sh "$AGENT_VER" amd64 public/agent/pulsar-agent-linux-amd64 public/agent/probes.default.json /tmp/pulsar-deb
+          sh agent/deb/build-deb.sh "$AGENT_VER" arm64 public/agent/pulsar-agent-linux-arm64 public/agent/probes.default.json /tmp/pulsar-deb
       - working-directory: public/agent
         run: |
           sha256sum pulsar-agent-linux-amd64 > pulsar-agent-linux-amd64.sha256
@@ -47,7 +47,6 @@ jobs:
           sha256sum probes.default.json > probes.default.json.sha256
       - run: bun install --frozen-lockfile
       - run: bun run build
-      - run: bun scripts/pack.mjs
       - if: startsWith(github.ref, 'refs/tags/')
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -55,7 +54,6 @@ jobs:
             exit 0
           fi
           gh release create "$GITHUB_REF_NAME" \
-            theme.tar.gz theme.tar.gz.sha256 \
             public/agent/pulsar-agent-linux-amd64 public/agent/pulsar-agent-linux-amd64.sha256 \
             public/agent/pulsar-agent-linux-arm64 public/agent/pulsar-agent-linux-arm64.sha256 \
             public/agent/probes.default.json public/agent/probes.default.json.sha256 \

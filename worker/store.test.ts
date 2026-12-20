@@ -9,13 +9,17 @@ import {
   constantTimeEqual,
   discoverVpcBindings,
   formatMonthStart,
+  hasLegacyProviderCreds,
+  isSameOriginRequest,
   isValidHostPort,
   probesVersion,
+  readJsonBody,
   sanitizeNodePatch,
   sanitizeProbeConfig,
   sanitizeSettingsPatch,
   serializeNode,
   sha256Hex,
+  stripLegacyProviderCreds,
   type NodeRecord,
 } from "./model.ts"
 
@@ -92,12 +96,9 @@ assert.equal(adm.remark, "Private SSH info")
 assert.equal(adm.has_token, true)
 assert.equal("token_hash" in adm, false)
 
-// Provider credentials stay private; synced KiwiVM billing traffic overrides month_used & traffic_limit
+// Agent-reported billing traffic overrides public month_used & traffic_limit without exposing internal fields
 const kiwiNode: NodeRecord = {
   ...sampleNode,
-  provider: "kiwivm",
-  provider_veid: "123456",
-  provider_api_key: "super_secret_kiwi_key",
   provider_traffic: {
     used: 45_000_000_000,
     limit: 500_000_000_000,
@@ -116,13 +117,30 @@ assert.equal("provider_api_key" in kiwiPub, false)
 assert.equal("provider_traffic" in kiwiPub, false)
 
 const kiwiAdm = serializeNode(kiwiNode, true, 1_760_000_050) as Record<string, unknown>
-assert.equal(kiwiAdm.provider, "kiwivm")
-assert.equal(kiwiAdm.provider_veid, "123456")
-assert.equal(kiwiAdm.has_provider_api_key, true)
+assert.equal("provider" in kiwiAdm, false)
+assert.equal("provider_veid" in kiwiAdm, false)
 assert.equal("provider_api_key" in kiwiAdm, false)
+assert.equal("has_provider_api_key" in kiwiAdm, false)
+assert.deepEqual(kiwiAdm.provider_traffic, kiwiNode.provider_traffic)
 // Admin projection retains manual fallback quota/reset day instead of rounded API figures
 assert.equal(kiwiAdm.traffic_limit, 1000)
 assert.equal(kiwiAdm.traffic_reset_day, 1)
+
+// Legacy persisted KiwiVM credentials are stripped cleanly on load
+const legacyRaw = {
+  ...kiwiNode,
+  provider: "kiwivm",
+  provider_veid: "123456",
+  provider_api_key: "super_secret_kiwi_key",
+  provider_traffic: { ...kiwiNode.provider_traffic!, last_attempt_at: 1_760_000_010 },
+} as NodeRecord & Record<string, unknown>
+const scrubbed = stripLegacyProviderCreds(legacyRaw) as Record<string, unknown>
+assert.equal(hasLegacyProviderCreds(legacyRaw), true)
+assert.equal(hasLegacyProviderCreds(scrubbed), false)
+assert.equal("provider" in scrubbed, false)
+assert.equal("provider_veid" in scrubbed, false)
+assert.equal("provider_api_key" in scrubbed, false)
+assert.equal("last_attempt_at" in (scrubbed.provider_traffic as Record<string, unknown>), false)
 
 // month_start clamps invalid calendar dates such as day 31 in February
 assert.equal(formatMonthStart("2026-02", 31), "2026-02-28")
@@ -131,24 +149,42 @@ assert.equal(formatMonthStart("2026-04", 31), "2026-04-30")
 assert.equal(formatMonthStart("2026-12", 15), "2026-12-15")
 assert.equal(formatMonthStart("", 15), "")
 
-const providerPatch = sanitizeNodePatch({
+// Server-side provider credential fields are ignored; explicit clear_provider_traffic is accepted
+const clearPatch = sanitizeNodePatch({
   provider: "kiwivm",
-  provider_veid: " 123456 ",
-  provider_api_key: "   ", // empty keeps existing key
+  provider_veid: "123456",
+  provider_api_key: "secret",
+  clear_provider_traffic: true,
 })
-assert.deepEqual(providerPatch, { provider: "kiwivm", provider_veid: "123456" })
+assert.deepEqual(clearPatch, { clear_provider_traffic: true })
 
-// Settings sanitizer & token hashing helpers
+// Settings sanitizer drops deprecated currency fields and unknown keys
 const sPatch = sanitizeSettingsPatch({
   site_name: "  Demo  ",
   history_days: 99,
-  theme_config: { scene: "bamboo", pond_fish: "many", bad_key: 1 },
+  theme_config: { scene: "bamboo", pond_fish: "many", primary_currency: "USD", secondary_currency: "CNY", bad_key: 1 },
 })
 assert.deepEqual(sPatch, {
   site_name: "Demo",
   history_days: 30,
   theme_config: { scene: "bamboo", pond_fish: "many" },
 })
+
+// Same-origin CSRF & WebSocket guard checks Sec-Fetch-Site, Origin, and Referer
+const targetUrl = new URL("https://status.example.com/api/admin/reset")
+assert.equal(isSameOriginRequest(new Request(targetUrl, { method: "POST", headers: { "sec-fetch-site": "same-origin", origin: "https://status.example.com" } }), targetUrl), true)
+assert.equal(isSameOriginRequest(new Request(targetUrl, { method: "POST", headers: { "sec-fetch-site": "cross-site" } }), targetUrl), false)
+assert.equal(isSameOriginRequest(new Request(targetUrl, { method: "POST", headers: { "sec-fetch-site": "same-site", origin: "https://other.example.com" } }), targetUrl), false)
+assert.equal(isSameOriginRequest(new Request(targetUrl, { method: "POST", headers: { origin: "https://evil.example" } }), targetUrl), false)
+assert.equal(isSameOriginRequest(new Request(targetUrl, { method: "POST", headers: { referer: "https://evil.example/page" } }), targetUrl), false)
+assert.equal(isSameOriginRequest(new Request(targetUrl, { method: "POST", headers: { referer: "https://status.example.com/admin" } }), targetUrl), true)
+assert.equal(isSameOriginRequest(new Request(targetUrl, { method: "POST" }), targetUrl), true)
+
+// Streaming JSON body reader enforces UTF-8 byte limits even without Content-Length
+const okBody = await readJsonBody(new Request(targetUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true }) }), 64)
+assert.deepEqual(okBody, { ok: true })
+const overBytes = await readJsonBody(new Request(targetUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ s: "中".repeat(30) }) }), 64)
+assert.equal(overBytes, null)
 
 // Unified multi-region probe config compilation, validation & version hash
 assert.equal(isValidHostPort("bj-ct-v4.ip.zstaticcdn.com:80"), true)

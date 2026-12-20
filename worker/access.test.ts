@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
-import { verifyAccessJwt } from "./access.ts"
+import { fetchJwks, verifyAccessJwt } from "./access.ts"
 
 function toBase64Url(data: Uint8Array | string): string {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data
@@ -70,5 +70,23 @@ const noEmail = await signJwt(
   pair.privateKey,
 )
 assert.equal(await verifyAccessJwt(noEmail, cfg, { nowSec: now, keysOverride: keys }), null)
+
+// Empty JWKS payload must throw and never be cached
+let emptyCalls = 0
+await assert.rejects(
+  fetchJwks("https://empty-jwks.example.com", false, async () => {
+    emptyCalls++
+    return new Response(JSON.stringify({ keys: [] }), { status: 200, headers: { "content-type": "application/json" } })
+  }),
+  /no usable RSA keys/,
+)
+await assert.rejects(
+  fetchJwks("https://empty-jwks.example.com", false, async () => {
+    emptyCalls++
+    return new Response(JSON.stringify({ keys: [] }), { status: 200, headers: { "content-type": "application/json" } })
+  }),
+  /no usable RSA keys/,
+)
+assert.equal(emptyCalls, 2)
 
 console.log("access jwt 校验通过")

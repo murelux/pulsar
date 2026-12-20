@@ -1,9 +1,0 @@
-{
-  "interval_seconds": 60,
-  "timeout_ms": 2500,
-  "probes": [
-    { "id": 1, "name": "北京 电信 TCP", "type": "tcp", "target": "bj-ct-v4.ip.zstaticcdn.com:80" },
-    { "id": 2, "name": "北京 联通 TCP", "type": "tcp", "target": "bj-cu-v4.ip.zstaticcdn.com:80" },
-    { "id": 3, "name": "北京 移动 TCP", "type": "tcp", "target": "bj-cm-v4.ip.zstaticcdn.com:80" }
-  ]
-}

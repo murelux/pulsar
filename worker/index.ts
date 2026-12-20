@@ -15,11 +15,9 @@
 import { authenticateAccessRequest, extractAccessJwt, readAccessConfig, verifyAccessJwt } from "./access.ts"
 import { parseAgentSnapshot } from "./collector.ts"
 import { PulsarHub } from "./store.ts"
-import { isReadOnlyMethod } from "./model.ts"
+import { isReadOnlyMethod, isSameOriginRequest, readJsonBody } from "./model.ts"
 
 export { PulsarHub }
-
-const MAX_BODY_BYTES = 64 * 1024
 
 const HTML_CSP = [
   "default-src 'self'",
@@ -37,25 +35,21 @@ const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "x-frame-options": "DENY",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
 } as const
 
-function applyHtmlHeaders(headers: Headers) {
+const HSTS_HEADER = "max-age=31536000; includeSubDomains"
+
+function applySecurityHeaders(headers: Headers, isHttps: boolean) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     if (!headers.has(k)) headers.set(k, v)
+  }
+  if (isHttps && !headers.has("strict-transport-security")) {
+    headers.set("strict-transport-security", HSTS_HEADER)
   }
   const ct = headers.get("content-type") ?? ""
   if (ct.toLowerCase().includes("text/html") && !headers.has("content-security-policy")) {
     headers.set("content-security-policy", HTML_CSP)
-  }
-}
-
-function sameOriginCheck(request: Request, url: URL): boolean {
-  const origin = request.headers.get("origin")
-  if (!origin) return true
-  try {
-    return new URL(origin).origin === url.origin
-  } catch {
-    return false
   }
 }
 
@@ -64,79 +58,57 @@ type WorkerEnv = Env & {
   ACCESS_AUD?: string
 }
 
-function plain(status: number, message: string): Response {
-  return new Response(message, {
-    status,
-    headers: {
-      "content-type": "text/plain; charset=utf-8",
-      "cache-control": "no-store",
-      ...SECURITY_HEADERS,
-    },
+function plain(status: number, message: string, isHttps: boolean): Response {
+  const headers = new Headers({
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
   })
+  applySecurityHeaders(headers, isHttps)
+  return new Response(message, { status, headers })
 }
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      ...SECURITY_HEADERS,
-    },
+function json(data: unknown, isHttps: boolean, status = 200): Response {
+  const headers = new Headers({
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
   })
+  applySecurityHeaders(headers, isHttps)
+  return new Response(JSON.stringify(data), { status, headers })
 }
 
 function getHub(env: Env) {
   return env.PULSAR_HUB.getByName("default")
 }
 
-async function readJsonBody(request: Request): Promise<Record<string, unknown> | null> {
-  const ct = request.headers.get("content-type") ?? ""
-  if (!ct.toLowerCase().includes("application/json")) return null
-  const lenHeader = request.headers.get("content-length")
-  if (lenHeader && Number(lenHeader) > MAX_BODY_BYTES) return null
-  const raw = await request.text()
-  if (raw.length > MAX_BODY_BYTES) return null
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url)
     const { pathname } = url
+    const isHttps = url.protocol === "https:"
 
     // Dynamically template the request origin into install.sh so any fork works out of the box.
     if (pathname === "/install.sh") {
       const assetReq = new Request(new URL("/install.sh", url.origin).toString(), { method: "GET" })
       const res = await env.ASSETS.fetch(assetReq)
-      if (!res.ok) return plain(404, "install.sh not found")
+      if (!res.ok) return plain(404, "install.sh not found", isHttps)
       const script = (await res.text()).replaceAll("__PULSAR_ORIGIN__", url.origin)
-      return new Response(script, {
-        status: 200,
-        headers: {
-          "content-type": "text/plain; charset=utf-8",
-          "cache-control": "no-store",
-          ...SECURITY_HEADERS,
-        },
+      const headers = new Headers({
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
       })
+      applySecurityHeaders(headers, isHttps)
+      return new Response(script, { status: 200, headers })
     }
 
     // Protect /admin SPA routes with Cloudflare Access JWT verification.
     if (pathname === "/admin" || pathname.startsWith("/admin/")) {
       const auth = await authenticateAccessRequest(request, env)
-      if (!auth.ok) return plain(auth.status, auth.message)
+      if (!auth.ok) return plain(auth.status, auth.message, isHttps)
       const indexReq = new Request(new URL("/", url.origin).toString(), { method: "GET" })
       const res = await env.ASSETS.fetch(indexReq)
       const headers = new Headers(res.headers)
       headers.set("cache-control", "no-store")
-      applyHtmlHeaders(headers)
+      applySecurityHeaders(headers, isHttps)
       return new Response(res.body, {
         status: res.status,
         statusText: res.statusText,
@@ -147,7 +119,7 @@ export default {
     if (!pathname.startsWith("/api/")) {
       const res = await env.ASSETS.fetch(request)
       const headers = new Headers(res.headers)
-      applyHtmlHeaders(headers)
+      applySecurityHeaders(headers, isHttps)
       return new Response(res.body, {
         status: res.status,
         statusText: res.statusText,
@@ -159,86 +131,80 @@ export default {
 
     // Push mode collector report endpoint (per-node Bearer token auth).
     if (pathname === "/api/report") {
-      if (request.method.toUpperCase() !== "POST") return plain(405, "Method Not Allowed")
+      if (request.method.toUpperCase() !== "POST") return plain(405, "Method Not Allowed", isHttps)
       const authz = request.headers.get("authorization") ?? ""
       const m = authz.match(/^Bearer\s+([A-Za-z0-9._-]{16,256})$/i)
-      if (!m) return plain(401, "Missing or invalid Bearer token")
+      if (!m) return plain(401, "Missing or invalid Bearer token", isHttps)
       const body = await readJsonBody(request)
       const snap = parseAgentSnapshot(body)
-      if (!snap) return plain(400, "Invalid metrics payload")
+      if (!snap) return plain(400, "Invalid metrics payload", isHttps)
       const clientProbesVersion = (request.headers.get("x-probes-version") ?? "").trim().slice(0, 32)
       const res = await hub.handleReport(m[1], snap, clientProbesVersion)
       if (!res.ok) {
         if (res.status === 429) {
-          return new Response("Too Many Requests", {
-            status: 429,
-            headers: {
-              "content-type": "text/plain; charset=utf-8",
-              "cache-control": "no-store",
-              "retry-after": "1",
-              ...SECURITY_HEADERS,
-            },
+          const headers = new Headers({
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-store",
+            "retry-after": "1",
           })
+          applySecurityHeaders(headers, isHttps)
+          return new Response("Too Many Requests", { status: 429, headers })
         }
-        return plain(res.status, res.status === 400 ? "Invalid snapshot timestamp" : "Unauthorized node token")
+        return plain(res.status, res.status === 400 ? "Invalid snapshot timestamp" : "Unauthorized node token", isHttps)
       }
-      return json({
-        ok: true,
-        ...(res.probes_version ? { probes_version: res.probes_version } : {}),
-        ...(res.probes_config ? { probes_config: res.probes_config } : {}),
-      })
+      return json(
+        {
+          ok: true,
+          ...(res.probes_version ? { probes_version: res.probes_version } : {}),
+          ...(res.probes_config ? { probes_config: res.probes_config } : {}),
+        },
+        isHttps,
+      )
     }
 
     // Protected admin API routes (Cloudflare Access JWT auth + same-origin check).
     if (pathname === "/api/admin" || pathname.startsWith("/api/admin/")) {
       const auth = await authenticateAccessRequest(request, env)
-      if (!auth.ok) return plain(auth.status, auth.message)
+      if (!auth.ok) return plain(auth.status, auth.message, isHttps)
 
       const method = request.method.toUpperCase()
-      if (!isReadOnlyMethod(method) && !sameOriginCheck(request, url)) {
-        return plain(403, "Cross-origin request denied")
+      if (!isReadOnlyMethod(method) && !isSameOriginRequest(request, url)) {
+        return plain(403, "Cross-origin request denied", isHttps)
       }
 
       if (pathname === "/api/admin/me" && method === "GET") {
-        return json({ email: auth.identity.email, sub: auth.identity.sub })
+        return json({ email: auth.identity.email, sub: auth.identity.sub }, isHttps)
       }
 
       if (pathname === "/api/admin/settings") {
-        if (method === "GET") return json(await hub.getAdminSettings())
+        if (method === "GET") return json(await hub.getAdminSettings(), isHttps)
         if (method === "PATCH" || method === "PUT") {
           const body = await readJsonBody(request)
-          if (!body) return plain(400, "Invalid JSON payload")
-          return json(await hub.updateSettings(body))
+          if (!body) return plain(400, "Invalid JSON payload", isHttps)
+          return json(await hub.updateSettings(body), isHttps)
         }
-        return plain(405, "Method Not Allowed")
+        return plain(405, "Method Not Allowed", isHttps)
       }
 
       if (pathname === "/api/admin/reset" && method === "POST") {
-        return json(await hub.resetDefaults())
+        return json(await hub.resetDefaults(), isHttps)
       }
 
       if (pathname === "/api/admin/nodes") {
-        if (method === "GET") return json(await hub.listNodes(true, false))
+        if (method === "GET") return json(await hub.listNodes(true, false), isHttps)
         if (method === "POST") {
           const body = await readJsonBody(request)
-          if (!body) return plain(400, "Invalid JSON payload")
-          return json(await hub.createNode(body), 201)
+          if (!body) return plain(400, "Invalid JSON payload", isHttps)
+          return json(await hub.createNode(body), isHttps, 201)
         }
-        return plain(405, "Method Not Allowed")
+        return plain(405, "Method Not Allowed", isHttps)
       }
 
       const tokenMatch = pathname.match(/^\/api\/admin\/nodes\/(\d+)\/token$/)
       if (tokenMatch && method === "POST") {
         const res = await hub.regenerateNodeToken(Number(tokenMatch[1]))
-        if (!res) return plain(404, "节点不存在")
-        return json(res)
-      }
-
-      const syncMatch = pathname.match(/^\/api\/admin\/nodes\/(\d+)\/sync$/)
-      if (syncMatch && method === "POST") {
-        const res = await hub.syncNodeProvider(Number(syncMatch[1]), true)
-        if (!res) return plain(404, "节点不存在")
-        return json(res)
+        if (!res) return plain(404, "节点不存在", isHttps)
+        return json(res, isHttps)
       }
 
       const nodeMatch = pathname.match(/^\/api\/admin\/nodes\/(\d+)$/)
@@ -246,25 +212,25 @@ export default {
         const nodeId = Number(nodeMatch[1])
         if (method === "PATCH" || method === "PUT") {
           const body = await readJsonBody(request)
-          if (!body) return plain(400, "Invalid JSON payload")
+          if (!body) return plain(400, "Invalid JSON payload", isHttps)
           const updated = await hub.updateNode(nodeId, body)
-          if (!updated) return plain(404, "节点不存在")
-          return json(updated)
+          if (!updated) return plain(404, "节点不存在", isHttps)
+          return json(updated, isHttps)
         }
         if (method === "DELETE") {
           const removed = await hub.deleteNode(nodeId)
-          if (!removed) return plain(404, "节点不存在")
-          return json({ ok: true })
+          if (!removed) return plain(404, "节点不存在", isHttps)
+          return json({ ok: true }, isHttps)
         }
-        return plain(405, "Method Not Allowed")
+        return plain(405, "Method Not Allowed", isHttps)
       }
 
-      return plain(404, "管理接口不存在")
+      return plain(404, "管理接口不存在", isHttps)
     }
 
     // Strict read-only guard on all public API endpoints.
     if (!isReadOnlyMethod(request.method)) {
-      return plain(405, "当前为公开只读接口，不支持修改操作")
+      return plain(405, "当前为公开只读接口，不支持修改操作", isHttps)
     }
 
     if (pathname === "/api/me") {
@@ -279,20 +245,23 @@ export default {
           email = null
         }
       }
-      return json(await hub.getMe(email))
+      return json(await hub.getMe(email), isHttps)
     }
 
-    if (pathname === "/api/config" || pathname === "/api/themes/inkpond/config") {
-      return json(await hub.getThemeConfig())
+    if (pathname === "/api/config") {
+      return json(await hub.getThemeConfig(), isHttps)
     }
 
     if (pathname === "/api/nodes") {
-      return json(await hub.listNodes(false, true))
+      return json(await hub.listNodes(false, true), isHttps)
     }
 
     if (pathname === "/api/ws") {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
-        return plain(426, "Expected Upgrade: websocket")
+        return plain(426, "Expected Upgrade: websocket", isHttps)
+      }
+      if (!isSameOriginRequest(request, url)) {
+        return plain(403, "Cross-origin WebSocket denied", isHttps)
       }
       return hub.fetch(new Request(request.url, { headers: request.headers }))
     }
@@ -304,39 +273,31 @@ export default {
       const points = Number(url.searchParams.get("points") ?? "300")
       const series = url.searchParams.get("series") ?? "metrics"
       const data = await hub.getMetrics(nodeId, hours, points, series)
-      if (!data) return plain(404, "节点不存在")
-      return json(data)
+      if (!data) return plain(404, "节点不存在", isHttps)
+      return json(data, isHttps)
     }
 
-    return plain(404, "接口不存在")
+    return plain(404, "接口不存在", isHttps)
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const hub = getHub(env)
     ctx.waitUntil(
-      Promise.allSettled([
-        hub.pollAll(true).then((res) => {
+      hub
+        .pollAll(true)
+        .then((res) => {
           if (res.ok > 0 || res.failed > 0) {
             console.log(JSON.stringify({ message: "scheduled pull complete", ...res }))
           }
+        })
+        .catch((err: unknown) => {
+          console.error(
+            JSON.stringify({
+              message: "scheduled task failed",
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          )
         }),
-        hub.syncAllProviders(false).then((res) => {
-          if (res.synced > 0 || res.failed > 0) {
-            console.log(JSON.stringify({ message: "scheduled provider sync complete", ...res }))
-          }
-        }),
-      ]).then((results) => {
-        for (const r of results) {
-          if (r.status === "rejected") {
-            console.error(
-              JSON.stringify({
-                message: "scheduled task failed",
-                error: r.reason instanceof Error ? r.reason.message : String(r.reason),
-              }),
-            )
-          }
-        }
-      }),
     )
   },
 } satisfies ExportedHandler<WorkerEnv>

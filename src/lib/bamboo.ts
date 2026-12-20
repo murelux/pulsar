@@ -81,10 +81,6 @@ export function setBambooTheme(dark: boolean, duration = 0) {
   instance?.setTheme(dark, duration)
 }
 
-export function stirBreeze(at?: { x: number; y: number }) {
-  instance?.breeze(at, 1)
-}
-
 export function syncScene() {
   instance?.sync()
 }

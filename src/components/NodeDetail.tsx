@@ -817,7 +817,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, secondary
               : null
           }
         />
-        <Fact label={t.hostIp} value={parts(node.hostname, node.ip)} />
+        <Fact label={t.hostIp} value={parts(node.hostname)} />
       </Facts>
       <div className="min-w-0 space-y-6">
       <Facts title={t.traffic}>

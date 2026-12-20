@@ -1,9 +1,24 @@
 import type { ComputedMetrics, CounterState } from "./collector.ts"
-import type { ProviderTraffic, ProviderType } from "./provider.ts"
 
-export const OFFLINE_AFTER_SECONDS = 180
+export type ProviderTraffic = {
+  /** Authoritative billed usage in bytes for the current cycle (already multiplied). */
+  used: number
+  /** Authoritative monthly allowance in bytes (already multiplied). */
+  limit: number
+  /** Provider bandwidth accounting multiplier (e.g. 1, 2, 3). */
+  multiplier: number
+  /** Next traffic reset timestamp (Unix seconds), or 0 when unavailable. */
+  next_reset: number
+  /** Last successful sync timestamp (Unix seconds). */
+  synced_at: number
+  /** Last sync error message, redacted. Absent when the latest sync succeeded. */
+  error?: string
+}
+
+const OFFLINE_AFTER_SECONDS = 180
 export const MINUTE_RETENTION_SECONDS = 7 * 86_400
 export const HOUR_RETENTION_SECONDS = 30 * 86_400
+export const MAX_BODY_BYTES = 64 * 1024
 
 export type NodeRecord = {
   id: number
@@ -25,9 +40,6 @@ export type NodeRecord = {
   traffic_reset_day: number
   vpc_binding?: string
   token_hash?: string
-  provider?: ProviderType
-  provider_veid?: string
-  provider_api_key?: string
   provider_traffic?: ProviderTraffic | null
   os: string
   kernel: string
@@ -45,8 +57,6 @@ export type NodeRecord = {
   metrics: ComputedMetrics | null
 }
 
-export type PrimaryCurrency = "CNY" | "USD" | "TWD" | "GBP" | "EUR" | "JPY" | "KRW"
-
 export type ThemeConfig = {
   notice: string
   footer: string
@@ -55,8 +65,6 @@ export type ThemeConfig = {
   show_toolbar: boolean
   show_price: boolean
   show_cost: boolean
-  primary_currency: PrimaryCurrency
-  secondary_currency: PrimaryCurrency
   live_rates: boolean
   show_ping: boolean
   ping_hours: "1" | "6" | "24"
@@ -155,7 +163,7 @@ export function probesVersion(
   return (h >>> 0).toString(16).padStart(8, "0")
 }
 
-export const DEFAULT_PROBE_REGIONS: ProbeRegionConfig[] = [
+const DEFAULT_PROBE_REGIONS: ProbeRegionConfig[] = [
   {
     region: "北京",
     ct_tcp: "bj-ct-v4.ip.zstaticcdn.com:80",
@@ -180,8 +188,6 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   show_toolbar: true,
   show_price: true,
   show_cost: true,
-  primary_currency: "CNY",
-  secondary_currency: "USD",
   live_rates: true,
   show_ping: true,
   ping_hours: "1",
@@ -190,14 +196,6 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   pond_feed: true,
   pond_fish: "auto",
   bamboo_density: "medium",
-}
-
-export const DEFAULT_SETTINGS: SiteSettings = {
-  site_name: "Pulsar",
-  public_page: true,
-  history_days: 30,
-  theme_config: DEFAULT_THEME_CONFIG,
-  probe_config: DEFAULT_PROBE_CONFIG,
 }
 
 export type MetricRow = {
@@ -234,6 +232,97 @@ export function median(values: number[]): number {
 export function isReadOnlyMethod(method: string): boolean {
   const m = method.toUpperCase()
   return m === "GET" || m === "HEAD"
+}
+
+export function isSameOriginRequest(request: Request, url: URL): boolean {
+  const fetchSite = (request.headers.get("sec-fetch-site") ?? "").trim().toLowerCase()
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    return false
+  }
+  const origin = request.headers.get("origin")
+  if (origin) {
+    try {
+      return new URL(origin).origin === url.origin
+    } catch {
+      return false
+    }
+  }
+  const referer = request.headers.get("referer")
+  if (referer) {
+    try {
+      return new URL(referer).origin === url.origin
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+export async function readJsonBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown> | null> {
+  const ct = request.headers.get("content-type") ?? ""
+  if (!ct.toLowerCase().includes("application/json")) return null
+  const lenHeader = request.headers.get("content-length")
+  if (lenHeader !== null) {
+    const declared = Number(lenHeader)
+    if (!Number.isFinite(declared) || declared < 0 || declared > maxBytes) return null
+  }
+  if (!request.body) return null
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return null
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(merged))
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** Returns whether a persisted node JSON still holds legacy server-side KiwiVM credentials or polling metadata. */
+export function hasLegacyProviderCreds(raw: Record<string, unknown>): boolean {
+  if ("provider" in raw || "provider_veid" in raw || "provider_api_key" in raw) return true
+  const pt = raw.provider_traffic
+  return Boolean(pt && typeof pt === "object" && "last_attempt_at" in (pt as Record<string, unknown>))
+}
+
+/** Strips legacy server-side KiwiVM credential fields from persisted node records. */
+export function stripLegacyProviderCreds(raw: NodeRecord & Record<string, unknown>): NodeRecord {
+  const cleaned = { ...raw }
+  delete cleaned.provider
+  delete cleaned.provider_veid
+  delete cleaned.provider_api_key
+  if (cleaned.provider_traffic && typeof cleaned.provider_traffic === "object") {
+    const pt = cleaned.provider_traffic as Record<string, unknown>
+    if ("last_attempt_at" in pt) {
+      const nextPt = { ...pt }
+      delete nextPt.last_attempt_at
+      cleaned.provider_traffic = nextPt as ProviderTraffic
+    }
+  }
+  return cleaned as NodeRecord
 }
 
 export function discoverVpcBindings(env: Record<string, unknown>): string[] {
@@ -402,9 +491,6 @@ export function serializeNode(node: NodeRecord, admin: boolean, nowSec = Math.fl
     remark: node.remark,
     has_token: Boolean(node.token_hash),
     vpc_binding: node.vpc_binding ?? "",
-    provider: node.provider ?? "",
-    provider_veid: node.provider_veid ?? "",
-    has_provider_api_key: Boolean(node.provider_api_key),
     provider_traffic: node.provider_traffic ?? null,
   }
 }
@@ -514,12 +600,9 @@ export type NodePatch = Partial<
     | "traffic_mode"
     | "traffic_reset_day"
     | "vpc_binding"
-    | "provider"
-    | "provider_veid"
-    | "provider_api_key"
   >
 > & {
-  clear_provider_api_key?: boolean
+  clear_provider_traffic?: boolean
 }
 
 export function sanitizeNodePatch(input: Record<string, unknown>): NodePatch {
@@ -554,19 +637,8 @@ export function sanitizeNodePatch(input: Record<string, unknown>): NodePatch {
     const clean = input.vpc_binding.trim()
     if (clean === "" || /^NODE_[A-Z0-9_]{1,40}$/.test(clean)) out.vpc_binding = clean
   }
-  if (input.provider === "" || input.provider === "kiwivm") {
-    out.provider = input.provider
-  }
-  if (typeof input.provider_veid === "string") {
-    const clean = input.provider_veid.trim()
-    if (clean === "" || /^[A-Za-z0-9_-]{1,32}$/.test(clean)) out.provider_veid = clean
-  }
-  if (typeof input.provider_api_key === "string") {
-    const clean = input.provider_api_key.trim()
-    if (clean.length > 0 && clean.length <= 128) out.provider_api_key = clean
-  }
-  if (input.clear_provider_api_key === true) {
-    out.clear_provider_api_key = true
+  if (input.clear_provider_traffic === true) {
+    out.clear_provider_traffic = true
   }
   return out
 }
@@ -640,28 +712,6 @@ export function sanitizeSettingsPatch(input: Record<string, unknown>): SettingsP
     if (typeof t.show_toolbar === "boolean") theme.show_toolbar = t.show_toolbar
     if (typeof t.show_price === "boolean") theme.show_price = t.show_price
     if (typeof t.show_cost === "boolean") theme.show_cost = t.show_cost
-    if (
-      t.primary_currency === "CNY" ||
-      t.primary_currency === "USD" ||
-      t.primary_currency === "TWD" ||
-      t.primary_currency === "GBP" ||
-      t.primary_currency === "EUR" ||
-      t.primary_currency === "JPY" ||
-      t.primary_currency === "KRW"
-    ) {
-      theme.primary_currency = t.primary_currency
-    }
-    if (
-      t.secondary_currency === "CNY" ||
-      t.secondary_currency === "USD" ||
-      t.secondary_currency === "TWD" ||
-      t.secondary_currency === "GBP" ||
-      t.secondary_currency === "EUR" ||
-      t.secondary_currency === "JPY" ||
-      t.secondary_currency === "KRW"
-    ) {
-      theme.secondary_currency = t.secondary_currency
-    }
     if (typeof t.live_rates === "boolean") theme.live_rates = t.live_rates
     if (typeof t.show_ping === "boolean") theme.show_ping = t.show_ping
     if (t.ping_hours === "1" || t.ping_hours === "6" || t.ping_hours === "24") theme.ping_hours = t.ping_hours

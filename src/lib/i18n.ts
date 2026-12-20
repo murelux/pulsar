@@ -118,7 +118,6 @@ export type Strings = {
   statusOffline: string
   statusTraffic: string
   statusExpiring: string
-  statusPrivate: string
   // NodeList
   all: string
   ungrouped: string
@@ -339,7 +338,6 @@ const DICT: Record<Lang, Strings> = {
     statusOffline: "离线",
     statusTraffic: "流量预警",
     statusExpiring: "即将到期",
-    statusPrivate: "不公开",
     all: "全部",
     ungrouped: "未分组",
     nodesHeading: "节点",
@@ -550,7 +548,6 @@ const DICT: Record<Lang, Strings> = {
     statusOffline: "離線",
     statusTraffic: "流量預警",
     statusExpiring: "即將到期",
-    statusPrivate: "不公開",
     all: "全部",
     ungrouped: "未分組",
     nodesHeading: "節點",
@@ -761,7 +758,6 @@ const DICT: Record<Lang, Strings> = {
     statusOffline: "Offline",
     statusTraffic: "Traffic alert",
     statusExpiring: "Expiring soon",
-    statusPrivate: "Private",
     all: "All",
     ungrouped: "Ungrouped",
     nodesHeading: "Nodes",
@@ -972,7 +968,6 @@ const DICT: Record<Lang, Strings> = {
     statusOffline: "オフライン",
     statusTraffic: "通信量警告",
     statusExpiring: "期限間近",
-    statusPrivate: "非公開",
     all: "すべて",
     ungrouped: "未分類",
     nodesHeading: "ノード",
@@ -1183,7 +1178,6 @@ const DICT: Record<Lang, Strings> = {
     statusOffline: "오프라인",
     statusTraffic: "트래픽 경고",
     statusExpiring: "만료 임박",
-    statusPrivate: "비공개",
     all: "전체",
     ungrouped: "미분류",
     nodesHeading: "노드",
@@ -1397,7 +1391,6 @@ export function statusLabel(key: string, t: Strings): string {
     case "offline": return t.statusOffline
     case "traffic": return t.statusTraffic
     case "expiring": return t.statusExpiring
-    case "private": return t.statusPrivate
     default: return key
   }
 }

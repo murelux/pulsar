@@ -22,15 +22,16 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: |
           bun -e '
-            const theme = await Bun.file("theme.json").json();
             const pkg = await Bun.file("package.json").json();
-            if (pkg.version !== theme.version) {
-              console.error(`::error file=package.json::version ${pkg.version} differs from theme.json ${theme.version}`);
+            const goSrc = await Bun.file("agent/main.go").text();
+            const m = goSrc.match(/^const version = "([^"]+)"/m);
+            if (!m || m[1] !== pkg.version) {
+              console.error(`::error file=agent/main.go::version ${m?.[1] ?? "missing"} differs from package.json ${pkg.version}`);
               process.exit(1);
             }
           '
       - run: |
-          sh -n public/install.sh agent/install.sh agent/deb/build-deb.sh agent/deb/build-apt-repo.sh
+          sh -n public/install.sh agent/deb/build-deb.sh agent/deb/build-apt-repo.sh
       - run: |
           cd public/agent
           sha256sum -c pulsar-agent-linux-amd64.sha256 pulsar-agent-linux-arm64.sha256 probes.default.json.sha256
@@ -38,4 +39,3 @@ jobs:
       - run: bun run test
       - run: bun run build
       - run: bunx wrangler deploy --dry-run
-      - run: bun scripts/pack.mjs

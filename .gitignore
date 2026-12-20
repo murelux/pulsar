@@ -29,10 +29,6 @@ dist-ssr
 /STATUS.md
 /.claude/
 
-# Packed theme
-/theme.tar.gz
-/theme.tar.gz.sha256
-
 # Cloudflare Wrangler
 .wrangler
 .dev.vars*

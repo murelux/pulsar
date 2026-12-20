@@ -11,7 +11,6 @@ import {
   adminFetchSettings,
   adminRegenToken,
   adminResetDefaults,
-  adminSyncNodeProvider,
   adminUpdateNode,
   adminUpdateSettings,
   type AdminNode,
@@ -49,10 +48,6 @@ type NodeDraft = {
   traffic_mode: string
   traffic_reset_day: string
   vpc_binding: string
-  provider: "" | "kiwivm"
-  provider_veid: string
-  provider_api_key: string
-  clear_provider_api_key: boolean
 }
 
 function emptyDraft(sort: number): NodeDraft {
@@ -73,10 +68,6 @@ function emptyDraft(sort: number): NodeDraft {
     traffic_mode: "sum",
     traffic_reset_day: "1",
     vpc_binding: "",
-    provider: "",
-    provider_veid: "",
-    provider_api_key: "",
-    clear_provider_api_key: false,
   }
 }
 
@@ -99,17 +90,13 @@ function nodeToDraft(n: AdminNode): NodeDraft {
     traffic_mode: n.traffic_mode || "sum",
     traffic_reset_day: String(n.traffic_reset_day || 1),
     vpc_binding: n.vpc_binding || "",
-    provider: n.provider || "",
-    provider_veid: n.provider_veid || "",
-    provider_api_key: "",
-    clear_provider_api_key: false,
   }
 }
 
 function draftToPayload(d: NodeDraft) {
   const base = d.traffic_base === "1000" ? 1000 : 1024
   const limitGb = Number(d.traffic_limit_gb)
-  const payload: Record<string, unknown> = {
+  return {
     name: d.name.trim() || "New Node",
     sort: Number(d.sort) || 0,
     public: d.public,
@@ -122,22 +109,11 @@ function draftToPayload(d: NodeDraft) {
     billing_cycle: d.billing_cycle,
     expires_at: d.expires_at.trim() || null,
     traffic_base: base,
+    traffic_limit: Number.isFinite(limitGb) && limitGb > 0 ? Math.floor(limitGb * base ** 3) : 0,
+    traffic_mode: d.traffic_mode,
+    traffic_reset_day: Math.min(31, Math.max(1, Math.floor(Number(d.traffic_reset_day) || 1))),
     vpc_binding: d.vpc_binding,
-    provider: d.provider,
-    provider_veid: d.provider === "kiwivm" ? d.provider_veid.trim() : "",
   }
-  if (d.provider === "kiwivm") {
-    if (d.clear_provider_api_key) {
-      payload.clear_provider_api_key = true
-    } else if (d.provider_api_key.trim()) {
-      payload.provider_api_key = d.provider_api_key.trim()
-    }
-  } else {
-    payload.traffic_limit = Number.isFinite(limitGb) && limitGb > 0 ? Math.floor(limitGb * base ** 3) : 0
-    payload.traffic_mode = d.traffic_mode
-    payload.traffic_reset_day = Math.min(31, Math.max(1, Math.floor(Number(d.traffic_reset_day) || 1)))
-  }
-  return payload
 }
 
 function formatUnix(sec: number): string {
@@ -305,7 +281,7 @@ export function AdminPage() {
       } else if (typeof editingId === "number") {
         const updated = await adminUpdateNode(editingId, payload)
         setNodes((cur) => cur.map((n) => (n.id === updated.id ? updated : n)).sort((a, b) => a.sort - b.sort || a.id - b.id))
-        flash(a.nodeSaved(updated.name, updated.provider_traffic?.error))
+        flash(a.nodeSaved(updated.name))
       }
       setEditingId(null)
       setDraft(null)
@@ -316,17 +292,13 @@ export function AdminPage() {
     }
   }
 
-  const syncProvider = async (n: AdminNode) => {
-    setBusyAction(`sync:${n.id}`)
+  const clearProviderTraffic = async (n: AdminNode) => {
+    setBusyAction(`clearTraffic:${n.id}`)
     setError("")
     try {
-      const updated = await adminSyncNodeProvider(n.id)
+      const updated = await adminUpdateNode(n.id, { clear_provider_traffic: true })
       setNodes((cur) => cur.map((x) => (x.id === updated.id ? updated : x)))
-      if (updated.provider_traffic?.error) {
-        setError(a.syncFailed(n.name, updated.provider_traffic.error))
-      } else {
-        flash(a.syncedOk(updated.name))
-      }
+      flash(a.trafficCleared(updated.name))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -394,7 +366,6 @@ export function AdminPage() {
           setSaveState("saved")
           try {
             localStorage.removeItem("pulsar:config")
-            localStorage.removeItem("inkpond:config")
           } catch {
             // Ignore storage errors.
           }
@@ -422,7 +393,6 @@ export function AdminPage() {
       setSettings(saved)
       try {
         localStorage.removeItem("pulsar:config")
-        localStorage.removeItem("inkpond:config")
       } catch {
         // Ignore storage errors.
       }
@@ -552,90 +522,11 @@ export function AdminPage() {
   const renderNodeFields = (node: AdminNode | null) => {
     if (!draft) return null
     const base = draft.traffic_base === "1000" ? 1000 : 1024
-    const isKiwi = draft.provider === "kiwivm"
     const pt = node?.provider_traffic
-    const hasSavedKey = Boolean(node?.has_provider_api_key) && !draft.clear_provider_api_key
-    const providerDirty =
-      Boolean(node) &&
-      (draft.provider !== (node?.provider || "") ||
-        draft.provider_veid.trim() !== (node?.provider_veid || "") ||
-        draft.provider_api_key.trim().length > 0 ||
-        draft.clear_provider_api_key)
-    const canManualSync =
-      Boolean(node) &&
-      node?.provider === "kiwivm" &&
-      Boolean(node.provider_veid) &&
-      Boolean(node.has_provider_api_key)
 
     return (
       <div className="flex w-full min-w-0 flex-col gap-4">
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className={LABEL}>
-            <span className="text-muted-foreground">{a.providerLabel}</span>
-            <select
-              className={SELECT}
-              value={draft.provider}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  provider: e.target.value === "kiwivm" ? "kiwivm" : "",
-                  clear_provider_api_key: false,
-                })
-              }
-            >
-              <option value="">{a.providerNone}</option>
-              <option value="kiwivm">{a.providerKiwivm}</option>
-            </select>
-          </label>
-          {isKiwi && (
-            <>
-              <label className={LABEL}>
-                <span className="text-muted-foreground">VEID</span>
-                <input
-                  className={INPUT}
-                  value={draft.provider_veid}
-                  onChange={(e) => setDraft({ ...draft, provider_veid: e.target.value })}
-                  placeholder={a.veidPlaceholder}
-                  autoComplete="off"
-                />
-              </label>
-              <label className={cn(LABEL, "sm:col-span-2")}>
-                <span className="text-muted-foreground">{a.apiKeyLabel}</span>
-                <div className="flex min-w-0 gap-2">
-                  <input
-                    className={cn(INPUT, "flex-1")}
-                    type="password"
-                    value={draft.provider_api_key}
-                    disabled={draft.clear_provider_api_key}
-                    onChange={(e) => setDraft({ ...draft, provider_api_key: e.target.value })}
-                    placeholder={
-                      draft.clear_provider_api_key
-                        ? a.apiKeyWillClear
-                        : hasSavedKey
-                          ? a.apiKeySaved
-                          : a.apiKeyHint
-                    }
-                    autoComplete="new-password"
-                  />
-                  {Boolean(node?.has_provider_api_key) && (
-                    <button
-                      type="button"
-                      className={BTN}
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          provider_api_key: "",
-                          clear_provider_api_key: !draft.clear_provider_api_key,
-                        })
-                      }
-                    >
-                      {draft.clear_provider_api_key ? a.undoClear : a.clear}
-                    </button>
-                  )}
-                </div>
-              </label>
-            </>
-          )}
           <label className={LABEL}>
             <span className="text-muted-foreground">{a.name}</span>
             <input className={INPUT} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={a.namePlaceholder} />
@@ -676,27 +567,23 @@ export function AdminPage() {
             <span className="text-muted-foreground">{a.expiryDate}</span>
             <input className={INPUT} type="date" value={draft.expires_at} onChange={(e) => setDraft({ ...draft, expires_at: e.target.value })} />
           </label>
-          {!isKiwi && (
-            <>
-              <label className={LABEL}>
-                <span className="text-muted-foreground">{a.monthlyQuotaGb}</span>
-                <input className={INPUT} type="number" min="0" step="any" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
-              </label>
-              <label className={LABEL}>
-                <span className="text-muted-foreground">{a.trafficMode}</span>
-                <select className={SELECT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
-                  <option value="sum">{a.modeSum}</option>
-                  <option value="max">{a.modeMax}</option>
-                  <option value="up">{a.modeUp}</option>
-                  <option value="down">{a.modeDown}</option>
-                </select>
-              </label>
-              <label className={LABEL}>
-                <span className="text-muted-foreground">{a.resetDay}</span>
-                <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
-              </label>
-            </>
-          )}
+          <label className={LABEL}>
+            <span className="text-muted-foreground">{a.monthlyQuotaGb}</span>
+            <input className={INPUT} type="number" min="0" step="any" value={draft.traffic_limit_gb} onChange={(e) => setDraft({ ...draft, traffic_limit_gb: e.target.value })} />
+          </label>
+          <label className={LABEL}>
+            <span className="text-muted-foreground">{a.trafficMode}</span>
+            <select className={SELECT} value={draft.traffic_mode} onChange={(e) => setDraft({ ...draft, traffic_mode: e.target.value })}>
+              <option value="sum">{a.modeSum}</option>
+              <option value="max">{a.modeMax}</option>
+              <option value="up">{a.modeUp}</option>
+              <option value="down">{a.modeDown}</option>
+            </select>
+          </label>
+          <label className={LABEL}>
+            <span className="text-muted-foreground">{a.resetDay}</span>
+            <input className={INPUT} type="number" min="1" max="31" value={draft.traffic_reset_day} onChange={(e) => setDraft({ ...draft, traffic_reset_day: e.target.value })} />
+          </label>
           <label className={LABEL}>
             <span className="text-muted-foreground">{a.unitBase}</span>
             <select className={SELECT} value={draft.traffic_base} onChange={(e) => setDraft({ ...draft, traffic_base: e.target.value === "1000" ? "1000" : "1024" })}>
@@ -729,21 +616,31 @@ export function AdminPage() {
           </label>
         </div>
 
-        {(isKiwi || (pt && (pt.synced_at > 0 || pt.error))) && (
-          <div className="min-w-0 space-y-1 text-xs break-words text-muted-foreground">
-            {isKiwi && <p>{a.kiwivmNote}</p>}
-            {pt && pt.synced_at > 0 && (
-              <p className="tnum text-foreground/80">
-                {a.syncedSummary(
-                  trafficBytes(pt.used, base),
-                  trafficBytes(pt.limit, base),
-                  pt.multiplier,
-                  pt.next_reset > 0 ? formatUnixDate(pt.next_reset) : "",
-                  formatUnix(pt.synced_at),
-                )}
-              </p>
-            )}
-            {pt?.error && <p className="text-hot">{a.syncErrorPrefix}{pt.error}</p>}
+        {node && pt && (pt.synced_at > 0 || pt.error) && (
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-lg border border-border/70 bg-background/40 p-3 text-xs">
+            <div className="min-w-0 flex-1 space-y-1 break-words text-muted-foreground">
+              <p>{a.agentTrafficNote}</p>
+              {pt.synced_at > 0 && (
+                <p className="tnum text-foreground/80">
+                  {a.syncedSummary(
+                    trafficBytes(pt.used, base),
+                    trafficBytes(pt.limit, base),
+                    pt.multiplier,
+                    pt.next_reset > 0 ? formatUnixDate(pt.next_reset) : "",
+                    formatUnix(pt.synced_at),
+                  )}
+                </p>
+              )}
+              {pt.error && <p className="text-hot">{a.syncErrorPrefix}{pt.error}</p>}
+            </div>
+            <button
+              type="button"
+              className={cn(BTN, "text-hot hover:border-hot/40")}
+              onClick={() => void clearProviderTraffic(node)}
+              disabled={busy}
+            >
+              {busyAction === `clearTraffic:${node.id}` ? a.clearingTraffic : a.clearTraffic}
+            </button>
           </div>
         )}
 
@@ -754,17 +651,6 @@ export function AdminPage() {
             {node && (node.has_token ? a.tokenConfigured : a.tokenMissing)}
           </div>
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-            {node && canManualSync && (
-              <button
-                type="button"
-                className={BTN}
-                onClick={() => void syncProvider(node)}
-                disabled={busy || providerDirty}
-                title={providerDirty ? a.saveBeforeSyncTip : undefined}
-              >
-                {busyAction === `sync:${node.id}` ? a.syncing : providerDirty ? a.saveFirst : a.syncNow}
-              </button>
-            )}
             {node && (
               <button type="button" className={BTN} onClick={cancelEdit} disabled={busy}>
                 {a.cancel}
@@ -848,7 +734,7 @@ export function AdminPage() {
               <Card className="w-full min-w-0 flex-col gap-4 bg-card p-4 sm:p-5">
                 <div className="space-y-3">
                   <p className="text-[11px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{a.sectionDisplay}</p>
-                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className={LABEL}>
                       <span className="text-muted-foreground">{a.siteName}</span>
                       <input className={INPUT} value={settings.site_name} onChange={(e) => setSettings({ ...settings, site_name: e.target.value })} />
@@ -872,59 +758,7 @@ export function AdminPage() {
                         <option value="pine">{a.scenePine}</option>
                       </select>
                     </label>
-                    <label className={LABEL}>
-                      <span className="text-muted-foreground">{a.primaryCurrency}</span>
-                      <select
-                        className={SELECT}
-                        value={settings.theme_config.primary_currency}
-                        onChange={(e) => {
-                          const v = e.target.value
-                          const next =
-                            v === "USD" || v === "TWD" || v === "GBP" || v === "EUR" || v === "JPY" || v === "KRW"
-                              ? v
-                              : "CNY"
-                          setSettings({
-                            ...settings,
-                            theme_config: { ...settings.theme_config, primary_currency: next },
-                          })
-                        }}
-                      >
-                        <option value="CNY">{a.currCNY}</option>
-                        <option value="USD">{a.currUSD}</option>
-                        <option value="TWD">{a.currTWD}</option>
-                        <option value="GBP">{a.currGBP}</option>
-                        <option value="EUR">{a.currEUR}</option>
-                        <option value="JPY">{a.currJPY}</option>
-                        <option value="KRW">{a.currKRW}</option>
-                      </select>
-                    </label>
-                    <label className={LABEL}>
-                      <span className="text-muted-foreground">{a.secondaryCurrency}</span>
-                      <select
-                        className={SELECT}
-                        value={settings.theme_config.secondary_currency}
-                        onChange={(e) => {
-                          const v = e.target.value
-                          const next =
-                            v === "CNY" || v === "TWD" || v === "GBP" || v === "EUR" || v === "JPY" || v === "KRW"
-                              ? v
-                              : "USD"
-                          setSettings({
-                            ...settings,
-                            theme_config: { ...settings.theme_config, secondary_currency: next },
-                          })
-                        }}
-                      >
-                        <option value="CNY">{a.currCNY}</option>
-                        <option value="USD">{a.currUSD}</option>
-                        <option value="TWD">{a.currTWD}</option>
-                        <option value="GBP">{a.currGBP}</option>
-                        <option value="EUR">{a.currEUR}</option>
-                        <option value="JPY">{a.currJPY}</option>
-                        <option value="KRW">{a.currKRW}</option>
-                      </select>
-                    </label>
-                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-4")}>
+                    <label className={cn(LABEL, "sm:col-span-2")}>
                       <span className="text-muted-foreground">{a.notice}</span>
                       <textarea
                         className={cn(INPUT, "h-16 py-2")}
@@ -932,7 +766,7 @@ export function AdminPage() {
                         onChange={(e) => setSettings({ ...settings, theme_config: { ...settings.theme_config, notice: e.target.value } })}
                       />
                     </label>
-                    <label className={cn(LABEL, "sm:col-span-2 lg:col-span-4")}>
+                    <label className={cn(LABEL, "sm:col-span-2")}>
                       <span className="text-muted-foreground">{a.footer}</span>
                       <input
                         className={INPUT}
@@ -1072,11 +906,6 @@ export function AdminPage() {
                             <span className="font-medium break-words">{n.name}</span>
                             {n.country && <span className="text-xs text-muted-foreground">{n.country}</span>}
                             {n.group && <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px]">{n.group}</span>}
-                            {n.provider && (
-                              <span className="rounded border border-border/80 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                                {n.provider === "kiwivm" ? a.providerKiwivm : n.provider}
-                              </span>
-                            )}
                             {!n.public && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">{a.hiddenBadge}</span>}
                             {n.vpc_binding && <span className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground">{n.vpc_binding}</span>}
                           </div>

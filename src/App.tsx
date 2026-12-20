@@ -31,14 +31,6 @@ const DEFAULT_ICON =
 
 const ICON_LINK = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
 const INITIAL_ICON = ICON_LINK?.getAttribute("href") ?? "/favicon.svg"
-// The hub stamps href="/favicon.svg" with the first 8 hex digits of the served
-// file's SHA-256 (`?v=13772352` for our wraith public/favicon.svg). Any other
-// digest means the operator uploaded a site icon in the panel.
-const HAS_SITE_ICON =
-  INITIAL_ICON !== "/favicon.svg" &&
-  !INITIAL_ICON.startsWith("/favicon.svg?v=13772352") &&
-  !INITIAL_ICON.startsWith("/favicon.svg?v=d777706a") &&
-  !INITIAL_ICON.startsWith("/favicon.svg?v=8c067ea2")
 
 const SCENE_IDS: readonly SceneId[] = ["wraith", "pond", "bamboo", "plum", "pine"]
 const isSceneId = (value: string | null | undefined): value is SceneId => !!value && SCENE_IDS.includes(value as SceneId)
@@ -79,14 +71,14 @@ function sceneAttribution(scene: SceneId, t: ReturnType<typeof stringsFor>) {
 }
 
 function syncFavicon(href: string) {
-  if (!HAS_SITE_ICON && ICON_LINK && ICON_LINK.getAttribute("href") !== href) ICON_LINK.href = href
+  if (ICON_LINK && ICON_LINK.getAttribute("href") !== href) ICON_LINK.href = href
 }
 
 function syncTitle(nodeName: string | undefined, siteName: string | undefined) {
   document.title = [nodeName, siteName || "Pulsar"].filter(Boolean).join(" · ")
 }
 
-type Me = { authed: boolean; github: boolean; site_name: string; public_page: boolean; history_days?: number; site?: string }
+type Me = { authed: boolean; site_name: string; public_page: boolean; history_days?: number; site?: string }
 
 // Split out because the list page draws no chart: failed loads clear the cached
 // request so a retry after a transient error or theme upgrade can recover.
@@ -113,10 +105,7 @@ const prefetchDetail = () => {
 // Storage can be switched off for the site, and then even reading it throws.
 function stored(key: string): string | null {
   try {
-    const val = localStorage.getItem(key)
-    if (val !== null) return val
-    if (key.startsWith("pulsar:")) return localStorage.getItem(`inkpond:${key.slice(7)}`)
-    return null
+    return localStorage.getItem(key)
   } catch {
     return null
   }
@@ -298,9 +287,8 @@ let landed: (() => void) | null = null
 
 const DARK_MEDIA = matchMedia("(prefers-color-scheme: dark)")
 
-function useTheme(mode: Config["color_mode"] | null) {
+function useTheme() {
   const [saved, setSaved] = useState(() => stored("theme"))
-  const [remembered] = useState(() => stored("pulsar:mode"))
   const system = useSyncExternalStore(
     (notify) => {
       DARK_MEDIA.addEventListener("change", notify)
@@ -308,13 +296,9 @@ function useTheme(mode: Config["color_mode"] | null) {
     },
     () => DARK_MEDIA.matches,
   )
-  const site = mode ?? remembered
-  const dark = saved ? saved === "dark" : site === "dark" || (site !== "light" && system)
+  const dark = saved ? saved === "dark" : system
 
   useEffect(() => applyPalette(dark), [dark])
-  useEffect(() => {
-    if (mode) store("pulsar:mode", mode)
-  }, [mode])
 
   const choice: ThemeChoice = saved === "light" || saved === "dark" ? saved : "auto"
   return [
@@ -330,15 +314,15 @@ function useTheme(mode: Config["color_mode"] | null) {
           // Then the choice lasts until the page is closed.
         }
       }
-      const nextDark = value ? value === "dark" : site === "dark" || (site !== "light" && system)
+      const nextDark = value ? value === "dark" : system
       if (nextDark === dark) return setSaved(value)
       transitionPalette(nextDark, () => flushSync(() => setSaved(value)))
     },
   ] as const
 }
 
-function ThemeSwitch({ mode }: { mode: Config["color_mode"] | null }) {
-  const [, choice, pick] = useTheme(mode)
+function ThemeSwitch() {
+  const [, choice, pick] = useTheme()
   return <ThemeMenu choice={choice} onPick={pick} />
 }
 
@@ -348,7 +332,7 @@ export default function App() {
   const [config, setConfig] = useState<Config | null>(cachedConfig)
   const settings = config ?? DEFAULTS
   const ping = useMemo(
-    () => ({ show: settings.show_ping, probes: "", hours: Number(settings.ping_hours) || 1 }),
+    () => ({ show: settings.show_ping, hours: Number(settings.ping_hours) || 1 }),
     [settings.show_ping, settings.ping_hours],
   )
   const [savedScene, setSavedScene] = useState<SceneId | null>(() => {
@@ -414,7 +398,7 @@ export default function App() {
     }
   }, [tallScene, open])
 
-  const iconHref = HAS_SITE_ICON ? INITIAL_ICON : activeScene === "off" ? DEFAULT_ICON : SCENE_ICONS[activeScene]
+  const iconHref = activeScene === "off" ? DEFAULT_ICON : SCENE_ICONS[activeScene]
   useEffect(() => syncFavicon(iconHref), [iconHref])
   const rates = useRates(config ? config.live_rates : null)
   const nodesEnabled = !IS_ADMIN_ROUTE && !meError && (!me || me.public_page || me.authed)
@@ -497,7 +481,7 @@ export default function App() {
   }, [lang])
   const t = useMemo(() => stringsFor(lang), [lang])
   const primary = currencyForLang(lang)
-  const secondary = primary === "USD" ? (settings.primary_currency !== "USD" ? settings.primary_currency : "CNY") : "USD"
+  const secondary = primary === "USD" ? "CNY" : "USD"
   const i18nValue = useMemo(() => ({ lang, setLang: pickLang, t, currency: primary }), [lang, pickLang, t, primary])
 
   if (IS_ADMIN_ROUTE) {
@@ -580,7 +564,7 @@ export default function App() {
             </a>
             {config?.pond && <SceneMenu choice={sceneChoice} lastScene={lastScene} onPick={pickScene} />}
             <LangMenu choice={lang} onPick={pickLang} />
-            <ThemeSwitch mode={config?.color_mode ?? null} />
+            <ThemeSwitch />
           </div>
         </header>
 

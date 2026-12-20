@@ -20,13 +20,11 @@ assert.equal(SITE_CONFIG.theme_config.pond_fish, "auto")
 assert.equal(SITE_CONFIG.theme_config.bamboo_density, "medium")
 
 // install.sh templating must replace only DEFAULT_ORIGIN and never turn the unset-origin guard into a self-match
-for (const rel of ["../public/install.sh", "../agent/install.sh"]) {
-  const raw = readFileSync(new URL(rel, import.meta.url), "utf8")
-  const origin = "https://status.example.com"
-  const rendered = raw.replaceAll("__PULSAR_ORIGIN__", origin)
-  assert.equal((raw.match(/__PULSAR_ORIGIN__/g) ?? []).length, 1, `${rel} should contain exactly one template marker`)
-  assert.ok(rendered.includes(`DEFAULT_ORIGIN="${origin}"`), `${rel} should inject origin into DEFAULT_ORIGIN`)
-  assert.equal(rendered.includes(`"$BASE_URL" = "${origin}"`), false, `${rel} guard must not compare against injected origin`)
-}
+const raw = readFileSync(new URL("../public/install.sh", import.meta.url), "utf8")
+const origin = "https://status.example.com"
+const rendered = raw.replaceAll("__PULSAR_ORIGIN__", origin)
+assert.equal((raw.match(/__PULSAR_ORIGIN__/g) ?? []).length, 1, "public/install.sh should contain exactly one template marker")
+assert.ok(rendered.includes(`DEFAULT_ORIGIN="${origin}"`), "public/install.sh should inject origin into DEFAULT_ORIGIN")
+assert.equal(rendered.includes(`"$BASE_URL" = "${origin}"`), false, "public/install.sh guard must not compare against injected origin")
 
 console.log("worker read-only config 校验通过")

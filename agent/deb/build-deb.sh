@@ -55,7 +55,7 @@ ConditionPathExists=/etc/pulsar-agent/agent.env
 [Service]
 Type=simple
 EnvironmentFile=/etc/pulsar-agent/agent.env
-ExecStart=/usr/local/bin/pulsar-agent --proc /proc --root / --probes /etc/pulsar-agent/probes.json
+ExecStart=/usr/local/bin/pulsar-agent --proc /proc --root /
 Restart=always
 RestartSec=5
 DynamicUser=yes

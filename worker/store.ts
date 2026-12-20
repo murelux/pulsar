@@ -1,6 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
 import { computeMetrics, pullNode, type AgentProbeSample, type AgentSnapshot, type FetcherLike } from "./collector.ts"
-import { fetchKiwiVmServiceInfo, isProviderSyncDue } from "./provider.ts"
 import {
   bucketMetrics,
   bucketPings,
@@ -9,6 +8,7 @@ import {
   DEFAULT_THEME_CONFIG,
   discoverVpcBindings,
   generateNodeToken,
+  hasLegacyProviderCreds,
   HOUR_RETENTION_SECONDS,
   MINUTE_RETENTION_SECONDS,
   probesVersion,
@@ -18,6 +18,7 @@ import {
   serializeNode,
   sha256Hex,
   slugifyNodeName,
+  stripLegacyProviderCreds,
   type MetricRow,
   type NodePatch,
   type NodeRecord,
@@ -94,8 +95,6 @@ export class PulsarHub extends DurableObject<Env> {
   private lastNodePersistSec = new Map<number, number>()
   private lastPingWritten = new Map<string, string>()
   private lastReportMs = new Map<number, number>()
-  private lastProviderSyncSec = new Map<number, number>()
-  private syncingProviders = new Set<number>()
   private lastPruneSec = 0
   private writeBackoffUntilSec = 0
   private lastPullFailedAll = false
@@ -206,14 +205,26 @@ export class PulsarHub extends DurableObject<Env> {
         }
       } else {
         for (const row of existingNodes) {
-          const rec = JSON.parse(row.data) as NodeRecord
+          const parsed = JSON.parse(row.data) as NodeRecord & Record<string, unknown>
+          const hadLegacy = hasLegacyProviderCreds(parsed)
+          const rec = stripLegacyProviderCreds(parsed)
           this.liveNodes.set(rec.id, rec)
+          if (hadLegacy) {
+            try {
+              sql.exec("UPDATE nodes SET data = ? WHERE id = ?", JSON.stringify(rec), rec.id)
+            } catch (err) {
+              if (!isQuotaWriteError(err)) throw err
+            }
+          }
         }
       }
     })
   }
 
   private mergeSettings(raw: Partial<SiteSettings>): SiteSettings {
+    const cleanTheme = raw.theme_config && typeof raw.theme_config === "object"
+      ? (sanitizeSettingsPatch({ theme_config: raw.theme_config }).theme_config ?? {})
+      : {}
     return {
       site_name: typeof raw.site_name === "string" && raw.site_name.trim() ? raw.site_name : SITE_CONFIG.site_name,
       public_page: true,
@@ -221,7 +232,7 @@ export class PulsarHub extends DurableObject<Env> {
       theme_config: {
         ...DEFAULT_THEME_CONFIG,
         ...SITE_CONFIG.theme_config,
-        ...(raw.theme_config && typeof raw.theme_config === "object" ? raw.theme_config : {}),
+        ...cleanTheme,
       },
       probe_config: sanitizeProbeConfig(raw.probe_config) ?? DEFAULT_PROBE_CONFIG,
     }
@@ -487,7 +498,6 @@ export class PulsarHub extends DurableObject<Env> {
           multiplier: node.provider_traffic?.multiplier ?? pt.multiplier,
           next_reset: node.provider_traffic?.next_reset ?? pt.next_reset,
           synced_at: node.provider_traffic?.synced_at ?? pt.synced_at,
-          last_attempt_at: snap.ts,
           error: pt.error,
         }
       } else if (pt.synced_at > 0) {
@@ -497,9 +507,7 @@ export class PulsarHub extends DurableObject<Env> {
           multiplier: pt.multiplier,
           next_reset: pt.next_reset,
           synced_at: pt.synced_at,
-          last_attempt_at: snap.ts,
         }
-        this.lastProviderSyncSec.set(node.id, snap.ts)
       }
       providerUpdated = true
     }
@@ -634,7 +642,6 @@ export class PulsarHub extends DurableObject<Env> {
     return {
       authed: Boolean(authedEmail),
       email: authedEmail ?? undefined,
-      github: false,
       site_name: settings.site_name,
       public_page: true,
       history_days: settings.history_days,
@@ -762,11 +769,7 @@ export class PulsarHub extends DurableObject<Env> {
       metrics: null,
     }
     this.saveNode(node)
-    if (node.provider === "kiwivm" && node.provider_veid && node.provider_api_key) {
-      await this.syncNodeProvider(node.id, true)
-    } else {
-      this.broadcast()
-    }
+    this.broadcast()
     return { node: serializeNode(this.liveNodes.get(node.id) ?? node, true), token }
   }
 
@@ -774,131 +777,15 @@ export class PulsarHub extends DurableObject<Env> {
     const existing = this.liveNodes.get(nodeId)
     if (!existing) return null
     const rawPatch: NodePatch = sanitizeNodePatch(input)
-    const { clear_provider_api_key: clearKey, ...patch } = rawPatch
-    const nextProvider = patch.provider !== undefined ? patch.provider : existing.provider ?? ""
-    const nextVeid = patch.provider_veid !== undefined ? patch.provider_veid : existing.provider_veid ?? ""
-    const nextApiKey = clearKey
-      ? ""
-      : patch.provider_api_key !== undefined
-        ? patch.provider_api_key
-        : existing.provider_api_key ?? ""
-    const credsChanged =
-      nextProvider !== (existing.provider ?? "") ||
-      nextVeid !== (existing.provider_veid ?? "") ||
-      nextApiKey !== (existing.provider_api_key ?? "")
-
+    const { clear_provider_traffic: clearTraffic, ...patch } = rawPatch
     const updated: NodeRecord = {
       ...existing,
       ...patch,
-      provider: nextProvider,
-      provider_veid: nextProvider ? nextVeid : "",
-      provider_api_key: nextProvider ? nextApiKey : "",
-      provider_traffic: nextProvider
-        ? credsChanged
-          ? null
-          : existing.provider_traffic ?? null
-        : null,
-    }
-    if (!nextProvider || credsChanged) {
-      this.lastProviderSyncSec.delete(nodeId)
+      provider_traffic: clearTraffic ? null : existing.provider_traffic ?? null,
     }
     this.saveNode(updated)
-    if (
-      updated.provider === "kiwivm" &&
-      updated.provider_veid &&
-      updated.provider_api_key &&
-      (credsChanged || !updated.provider_traffic?.synced_at)
-    ) {
-      await this.syncNodeProvider(nodeId, true)
-    } else {
-      this.broadcast()
-    }
-    return serializeNode(this.liveNodes.get(nodeId) ?? updated, true)
-  }
-
-  async syncNodeProvider(nodeId: number, force = false) {
-    const node = this.liveNodes.get(nodeId)
-    if (!node) return null
-    if (node.provider !== "kiwivm") {
-      return serializeNode(node, true)
-    }
-    if (this.syncingProviders.has(nodeId)) {
-      return serializeNode(node, true)
-    }
-    const veid = node.provider_veid?.trim() ?? ""
-    const apiKey = node.provider_api_key?.trim() ?? ""
-    const nowSec = Math.floor(Date.now() / 1000)
-    if (!veid || !apiKey) {
-      node.provider_traffic = {
-        used: node.provider_traffic?.used ?? 0,
-        limit: node.provider_traffic?.limit ?? 0,
-        multiplier: node.provider_traffic?.multiplier ?? 1,
-        next_reset: node.provider_traffic?.next_reset ?? 0,
-        synced_at: node.provider_traffic?.synced_at ?? 0,
-        last_attempt_at: nowSec,
-        error: "请填写 VEID 与 API Key",
-      }
-      this.trySaveNode(node, nowSec)
-      return serializeNode(node, true)
-    }
-    const memLastAttempt = this.lastProviderSyncSec.get(nodeId) ?? 0
-    if (!isProviderSyncDue(node.provider_traffic, memLastAttempt, nowSec, force)) {
-      return serializeNode(node, true)
-    }
-    this.lastProviderSyncSec.set(nodeId, nowSec)
-    this.syncingProviders.add(nodeId)
-    let res: Awaited<ReturnType<typeof fetchKiwiVmServiceInfo>>
-    try {
-      res = await fetchKiwiVmServiceInfo(veid, apiKey, fetch, 8000, nowSec)
-    } finally {
-      this.syncingProviders.delete(nodeId)
-    }
-    // Re-read after await so concurrent delete/update/report/token changes are never clobbered.
-    const latest = this.liveNodes.get(nodeId)
-    if (!latest) return null
-    if (
-      latest.provider !== "kiwivm" ||
-      (latest.provider_veid?.trim() ?? "") !== veid ||
-      (latest.provider_api_key?.trim() ?? "") !== apiKey
-    ) {
-      return serializeNode(latest, true)
-    }
-    if (res.ok) {
-      latest.provider_traffic = { ...res.traffic, last_attempt_at: nowSec }
-      this.trySaveNode(latest, nowSec)
-      this.broadcast()
-    } else {
-      latest.provider_traffic = {
-        used: latest.provider_traffic?.used ?? 0,
-        limit: latest.provider_traffic?.limit ?? 0,
-        multiplier: latest.provider_traffic?.multiplier ?? 1,
-        next_reset: latest.provider_traffic?.next_reset ?? 0,
-        synced_at: latest.provider_traffic?.synced_at ?? 0,
-        last_attempt_at: nowSec,
-        error: res.error,
-      }
-      this.trySaveNode(latest, nowSec)
-      console.error(JSON.stringify({ message: "provider sync failed", node: latest.slug, provider: latest.provider, error: res.error }))
-    }
-    return serializeNode(latest, true)
-  }
-
-  async syncAllProviders(force = false): Promise<{ synced: number; failed: number }> {
-    const targets = this.loadNodes().filter(
-      (n) => n.provider === "kiwivm" && Boolean(n.provider_veid) && Boolean(n.provider_api_key),
-    )
-    if (!targets.length) return { synced: 0, failed: 0 }
-    let synced = 0
-    let failed = 0
-    const nowSec = Math.floor(Date.now() / 1000)
-    for (const node of targets) {
-      const memLastAttempt = this.lastProviderSyncSec.get(node.id) ?? 0
-      if (!isProviderSyncDue(node.provider_traffic, memLastAttempt, nowSec, force)) continue
-      const res = await this.syncNodeProvider(node.id, true)
-      if (res && !this.liveNodes.get(node.id)?.provider_traffic?.error) synced++
-      else failed++
-    }
-    return { synced, failed }
+    this.broadcast()
+    return serializeNode(updated, true)
   }
 
   async regenerateNodeToken(nodeId: number) {
@@ -916,7 +803,6 @@ export class PulsarHub extends DurableObject<Env> {
     this.lastHistorySec.delete(nodeId)
     this.lastNodePersistSec.delete(nodeId)
     this.lastReportMs.delete(nodeId)
-    this.lastProviderSyncSec.delete(nodeId)
     for (const k of this.lastPingWritten.keys()) {
       if (k.startsWith(`${nodeId}:`)) this.lastPingWritten.delete(k)
     }
@@ -1011,11 +897,8 @@ export class PulsarHub extends DurableObject<Env> {
     }
   }
 
-  async webSocketMessage(ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
-    if (ws.readyState === WebSocket.OPEN) {
-      await this.ensureFreshLive()
-      ws.send(JSON.stringify(await this.listNodes(false, false)))
-    }
+  async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
+    // Push-only stream: ignore client messages to prevent flood amplification.
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string, _wasClean: boolean): Promise<void> {

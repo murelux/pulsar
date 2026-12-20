@@ -104,19 +104,14 @@ export default defineConfig(({ mode }) => ({
     // as a data URL, and because the page imports the whole set, all of them
     // would ship in the entry chunk whichever flags a hub's nodes need.
   },
-  // A theme reads public data only, so any hub with its status page open can
-  // serve as the source: MONITOR_HUB=https://hub.example.com bun run dev.
-  // changeOrigin sends that hub its own name as Host, which the proxy or CDN in
-  // front of it routes by.
-  // Behind an HTTP proxy (https_proxy and the like), the requests go through it,
-  // as everything else on the machine does; the agent reads those variables.
+  // Optional local API proxy for development: PULSAR_HUB_URL=https://status.example.com bun run dev.
   server: {
     proxy: {
       "/api": {
-        target: process.env.MONITOR_HUB || "http://127.0.0.1:9911",
+        target: process.env.PULSAR_HUB_URL || "http://127.0.0.1:8787",
         changeOrigin: true,
         ws: true,
-        ...(process.env.MONITOR_HUB?.startsWith("https:") && (process.env.https_proxy || process.env.HTTPS_PROXY)
+        ...(process.env.PULSAR_HUB_URL?.startsWith("https:") && (process.env.https_proxy || process.env.HTTPS_PROXY)
           ? { agent: new https.Agent({ proxyEnv: process.env } as https.AgentOptions) }
           : {}),
       },

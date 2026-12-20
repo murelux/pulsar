@@ -182,14 +182,14 @@
     const path = url.pathname
     if (method.toUpperCase() !== "GET") return text(403, "这是主题预览站，不能修改设置")
     if (path === "/api/me") {
-      return json({ authed: false, github: false, history_days: HISTORY_DAYS, public_page: true, site: url.origin, site_name: "主题预览" })
+      return json({ authed: false, history_days: HISTORY_DAYS, public_page: true, site: url.origin, site_name: "Pulsar Demo" })
     }
     if (path === "/api/nodes") return json(snapshot())
     if (path === "/api/ws") return text(426, "需要 WebSocket")
     const m = /^\/api\/nodes\/(\d+)\/metrics$/.exec(path)
     const target = m && NODES.find((n) => n.id === +m[1])
     if (target) return json(history(target, url))
-    if (/^\/api\/themes\/[^/]+\/config$/.test(path)) return json({})
+    if (path === "/api/config") return json({})
     return text(404, "主题预览站没有这个接口")
   }
 

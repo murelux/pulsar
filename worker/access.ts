@@ -18,6 +18,7 @@ type JwkEntry = JsonWebKey & { kid?: string; alg?: string }
 type JwksCache = { fetchedAt: number; keys: Map<string, CryptoKey> }
 
 const JWKS_TTL_MS = 10 * 60 * 1000
+const JWKS_TIMEOUT_MS = 5_000
 const jwksCache = new Map<string, JwksCache>()
 
 function normalizeDomain(raw: string | undefined): string {
@@ -62,13 +63,18 @@ function parseJsonSegment(segment: string): Record<string, unknown> | null {
   }
 }
 
-async function fetchJwks(teamDomain: string, force = false): Promise<Map<string, CryptoKey>> {
+export async function fetchJwks(
+  teamDomain: string,
+  force = false,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Map<string, CryptoKey>> {
   const now = Date.now()
   const cached = jwksCache.get(teamDomain)
   if (!force && cached && now - cached.fetchedAt < JWKS_TTL_MS) {
     return cached.keys
   }
-  const resp = await fetch(`${teamDomain}/cdn-cgi/access/certs`, {
+  const resp = await fetchImpl(`${teamDomain}/cdn-cgi/access/certs`, {
+    signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
     cf: { cacheTtl: 600, cacheEverything: true },
   } as RequestInit)
   if (!resp.ok) {
@@ -86,6 +92,9 @@ async function fetchJwks(teamDomain: string, force = false): Promise<Map<string,
       ["verify"],
     )
     map.set(jwk.kid, key)
+  }
+  if (map.size === 0) {
+    throw new Error("JWKS returned no usable RSA keys")
   }
   jwksCache.set(teamDomain, { fetchedAt: now, keys: map })
   return map

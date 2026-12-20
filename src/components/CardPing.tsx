@@ -5,7 +5,6 @@ import {
   blockTier,
   compareLatencyAsc,
   MID_MS,
-  pickProbes,
   probeProtocol,
   recent,
   SLOW_MS,
@@ -27,8 +26,8 @@ import { cn } from "@/lib/utils"
 type PingPoint = { task_id: number; ts: number; latency: number | null; loss?: number }
 type PingData = { ping?: PingPoint[]; probes?: Record<string, string>; loss?: Record<string, number> }
 
-export type PingSettings = { show: boolean; probes: string; hours: number }
-export const PingConfig = createContext<PingSettings>({ show: false, probes: "", hours: 1 })
+export type PingSettings = { show: boolean; hours: number }
+export const PingConfig = createContext<PingSettings>({ show: false, hours: 1 })
 
 /** How many blocks the strip is drawn in. */
 const SLOTS = 30
@@ -128,7 +127,7 @@ export function useNodePing(id: number, hours: number, active: boolean): Entry |
  * every chosen probe timed out. Idle (zero subscriptions / fetches) unless `active`.
  */
 export function usePingRanks(ids: number[], active: boolean, settings: PingSettings): ReadonlyMap<number, number | null> {
-  const { show, probes, hours } = settings
+  const { show, hours } = settings
   const enabled = active && show
   const version = useSyncExternalStore(
     (notify) => {
@@ -164,7 +163,7 @@ export function usePingRanks(ids: number[], active: boolean, settings: PingSetti
     for (const raw of idsKey.split(",")) {
       const id = Number(raw)
       const entry = cache.get(`${id}:${hours}`)
-      const lines = probeLines(entry?.data, probes, hours)
+      const lines = probeLines(entry?.data, hours)
       if (!lines.length) continue
       const answered = lines.map((l) => l.latest).filter((v): v is number => typeof v === "number")
       const timeouts = lines.filter((l) => l.latest === null).length
@@ -178,7 +177,7 @@ export function usePingRanks(ids: number[], active: boolean, settings: PingSetti
       }
     }
     return map
-  }, [enabled, idsKey, version, probes, hours])
+  }, [enabled, idsKey, version, hours])
 }
 
 export type CarrierSummary = {
@@ -193,7 +192,7 @@ export type CarrierSummary = {
  * cache, lightly warming up at most the first 12 online nodes when active.
  */
 export function useFleetPingSummary(ids: number[], active: boolean): CarrierSummary[] {
-  const { show, probes, hours } = useContext(PingConfig)
+  const { show, hours } = useContext(PingConfig)
   const enabled = active && show
   const version = useSyncExternalStore(
     (notify) => {
@@ -230,7 +229,7 @@ export function useFleetPingSummary(ids: number[], active: boolean): CarrierSumm
     for (const raw of idsKey.split(",")) {
       const id = Number(raw)
       const entry = cache.get(`${id}:${hours}`)
-      const lines = probeLines(entry?.data, probes, hours)
+      const lines = probeLines(entry?.data, hours)
       for (const l of lines) {
         let bucket = buckets.get(l.name)
         if (!bucket) {
@@ -250,7 +249,7 @@ export function useFleetPingSummary(ids: number[], active: boolean): CarrierSumm
         samples: b.values.length + b.timeouts,
       }
     })
-  }, [enabled, idsKey, version, probes, hours])
+  }, [enabled, idsKey, version, hours])
 }
 
 export type ProbeLine = {
@@ -268,26 +267,21 @@ export type ProbeLine = {
   typical: number | null
 }
 
-const LEGACY_DEFAULT_PROBES = "电信 TCP,联通 TCP,移动 TCP"
-
 const median = (xs: number[]) => {
   if (!xs.length) return null
   const s = [...xs].sort((a, b) => a - b)
   return s.length % 2 ? s[s.length >> 1] : (s[(s.length >> 1) - 1] + s[s.length >> 1]) / 2
 }
 
-/** The chosen probes' lines over `hours`, ending now, in SLOTS blocks, sorted lowest ms first. */
-export function probeLines(data: PingData | null | undefined, wanted: string, hours: number, lang: Lang = "zh-CN"): ProbeLine[] {
+/** The top 3 TCP probe lines over `hours`, ending now, in SLOTS blocks, sorted lowest ms first. */
+export function probeLines(data: PingData | null | undefined, hours: number, lang: Lang = "zh-CN"): ProbeLine[] {
   if (!data?.probes || !data.ping) return []
   const end = Date.now() / 1000
   const span = hours * 3600
   const start = end - span
-  const normalizedWanted = wanted.trim()
-  const useAll = !normalizedWanted || normalizedWanted === LEGACY_DEFAULT_PROBES
-  const selected = (useAll
-    ? Object.entries(data.probes).map(([id, name]) => [Number(id), name] as [number, string])
-    : pickProbes(data.probes, normalizedWanted)
-  ).filter(([, name]) => probeProtocol(name) !== "udp")
+  const selected = Object.entries(data.probes)
+    .map(([id, name]) => [Number(id), name] as [number, string])
+    .filter(([, name]) => probeProtocol(name) !== "udp")
   const lines = selected.map(([id, name]) => {
     const rows = data.ping!.filter((p) => p.task_id === id).sort((a, b) => a.ts - b.ts)
     const buckets: (number | null)[][] = Array.from({ length: SLOTS }, () => [])
@@ -316,7 +310,7 @@ export function probeLines(data: PingData | null | undefined, wanted: string, ho
     }
   })
   lines.sort((a, b) => compareLatencyAsc(a.latest, b.latest) || a.id - b.id)
-  return useAll ? lines.slice(0, 3) : lines
+  return lines.slice(0, 3)
 }
 
 // A block's colour and depth (lib/latency.ts), as classes: literal, for
@@ -401,7 +395,7 @@ export type OpenNode = (id: number, tab?: "resources" | "latency") => void
  */
 export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onOpen?: OpenNode }) {
   const { lang, t } = useI18n()
-  const { show, probes, hours } = useContext(PingConfig)
+  const { show, hours } = useContext(PingConfig)
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
   useEffect(() => {
@@ -412,7 +406,7 @@ export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onO
   }, [show])
   const entry = useNodePing(id, hours, show && near)
   if (!show) return null
-  const lines = probeLines(entry?.data, probes, hours, lang)
+  const lines = probeLines(entry?.data, hours, lang)
   // Answered with no probes at all: nothing to show, and no space kept.
   if (entry && !entry.failed && lines.length === 0) return <div ref={box} />
   const clickable = !!onOpen && lines.length > 0
@@ -455,7 +449,7 @@ export const CardPing = memo(function CardPing({ id, onOpen }: { id: number; onO
  */
 export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onOpen?: OpenNode }) {
   const { lang, t } = useI18n()
-  const { show, probes, hours } = useContext(PingConfig)
+  const { show, hours } = useContext(PingConfig)
   const box = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
   useEffect(() => {
@@ -465,7 +459,7 @@ export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onO
     return () => io.disconnect()
   }, [show])
   const entry = useNodePing(id, hours, show && near)
-  const lines = probeLines(entry?.data, probes, hours, lang)
+  const lines = probeLines(entry?.data, hours, lang)
   const clickable = !!onOpen && lines.length > 0
   const cellTip = lines.length
     ? `${lines.map((l) => `${l.name} ${ms(l.latest, t.timeout)}${l.loss >= 1 ? ` · ${t.lossLabel} ${l.loss.toFixed(1)} %` : ""}`).join("\n")}${clickable ? `\n${t.clickViewLatency}` : ""}`
@@ -509,29 +503,3 @@ export const PingCell = memo(function PingCell({ id, onOpen }: { id: number; onO
     </div>
   )
 })
-
-/** Colored inline summary of probe lines, optionally clickable to jump to the latency tab. */
-export function PingSummaryLines({ lines, onClick }: { lines: ProbeLine[]; onClick?: () => void }) {
-  const { t } = useI18n()
-  if (!lines.length) return null
-  const content = lines.map((l, i) => (
-    <span key={l.id}>
-      {i > 0 && <span className="text-muted-foreground"> · </span>}
-      <span className="whitespace-nowrap">
-        <span className="text-muted-foreground">{l.name} </span>
-        <span className={latencyTone(l.latest)}>{ms(l.latest, t.timeout)}</span>
-      </span>
-    </span>
-  ))
-  if (!onClick) return <span>{content}</span>
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      data-tip={t.viewLatencyTip}
-      className="cursor-pointer rounded-sm text-right outline-none hover:underline hover:decoration-border hover:underline-offset-4 focus-visible:ring-[3px] focus-visible:ring-focus"
-    >
-      {content}
-    </button>
-  )
-}
