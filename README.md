@@ -33,7 +33,7 @@ curl -fsSL https://status.example.com/install.sh | sudo sh
 ```
 
 - **First install**: paste the token from `/admin` at the hidden prompt (not saved in shell history).
-- **Upgrade**: re-run the same command to upgrade in place without modifying or overwriting `/etc/pulsar-agent/agent.env` (token, provider credentials, and custom variables stay untouched). Report interval and TCP probe targets hot-reload from `/admin`.
+- **Upgrade**: re-run the same command to upgrade the binary in place and restart the service without modifying or overwriting `/etc/pulsar-agent/agent.env` (token, provider credentials, and custom variables stay untouched). Report interval and TCP probe targets hot-reload from `/admin`.
 - **Uninstall**: `curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --uninstall`
 
 <details>
@@ -56,48 +56,35 @@ curl -fsSL https://status.example.com/install.sh | sudo sh
 | `PULSAR_TOKEN` | Push mode | Node token copied from `/admin` |
 | `PULSAR_LISTEN` | Pull mode | Loopback address (default `127.0.0.1:9100`) when push URL is empty |
 | `PULSAR_PROBES` | Pull mode | Local probe file (default `/etc/pulsar-agent/probes.json`); push mode uses `/admin` |
-| `BWG_KIWIVM_VEID` | Pair with API key | BandwagonHost VEID; local sync starts only when both VEID and API key are set |
-| `BWG_KIWIVM_API_KEY` | Pair with VEID | BandwagonHost API key; local sync starts only when both VEID and API key are set |
+| `BWG_KIWIVM_VEID` | (Optional) pair with API key | BandwagonHost VEID; local sync starts only when both VEID and API key are set |
+| `BWG_KIWIVM_API_KEY` | (Optional) pair with VEID | BandwagonHost API key; local sync starts only when both VEID and API key are set |
 
 </details>
 
 <details>
-<summary>Debian / Ubuntu signed APT repository (and switching from curl)</summary>
+<summary>Debian / Ubuntu GPG signed APT repository</summary>
 
-Signed with `4096-bit RSA` (`6A81 9355 AB20 13A2 4E00 3BD8 7189 B21D 8EAE 2A4C`) at `https://murelux.github.io/pulsar/`:
+Automatically packaged and signed by GitHub Actions and published at `https://murelux.github.io/pulsar/` (`4096-bit RSA`, fingerprint `6A81 9355 AB20 13A2 4E00 3BD8 7189 B21D 8EAE 2A4C`):
 
-```bash
-curl -fsSL https://murelux.github.io/pulsar/pulsar-archive-keyring.gpg | sudo tee /usr/share/keyrings/pulsar-archive-keyring.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/pulsar-archive-keyring.gpg] https://murelux.github.io/pulsar stable main" | sudo tee /etc/apt/sources.list.d/pulsar.list >/dev/null
-sudo apt update && sudo apt install -y pulsar-agent
-```
-
-For fresh installs, create `/etc/pulsar-agent/agent.env` (`0600`) and start the service:
+Fresh install:
 
 ```bash
-sudo install -m 0600 /dev/null /etc/pulsar-agent/agent.env
-printf 'PULSAR_PUSH_URL=https://status.example.com/api/report\nPULSAR_TOKEN=<NODE_TOKEN>\n' | sudo tee /etc/pulsar-agent/agent.env >/dev/null
-sudo systemctl enable --now pulsar-agent
+curl -fsSL https://murelux.github.io/pulsar/pulsar-archive-keyring.gpg | sudo tee /usr/share/keyrings/pulsar-archive-keyring.gpg >/dev/null && echo "deb [signed-by=/usr/share/keyrings/pulsar-archive-keyring.gpg] https://murelux.github.io/pulsar stable main" | sudo tee /etc/apt/sources.list.d/pulsar.list >/dev/null && sudo apt update && sudo apt install -y pulsar-agent && sudo install -m 0600 /dev/null /etc/pulsar-agent/agent.env && printf 'PULSAR_PUSH_URL=https://status.example.com/api/report\nPULSAR_TOKEN=<NODE_TOKEN>\n' | sudo tee /etc/pulsar-agent/agent.env >/dev/null && sudo systemctl enable --now pulsar-agent
 ```
 
-**Switching an existing curl install to APT** (requires `systemd`; keep `/etc/pulsar-agent`, do **not** run `--uninstall`):
+**Switching an existing curl install to APT** (requires `systemd`):
 
-1. Remove the previous runtime: `sudo docker rm -f pulsar-agent` (Docker) or `sudo systemctl disable --now pulsar-agent && sudo rm -f /etc/systemd/system/pulsar-agent.service && sudo systemctl daemon-reload` (curl systemd).
-2. Run the APT install block above. Existing `agent.env` is picked up automatically. If `dpkg` asks about `/etc/pulsar-agent/probes.json`, the default is `N` (keep the current file); press Enter. Future updates run via `sudo apt update && sudo apt upgrade`.
-
-</details>
-
-<details>
-<summary>Optional: BandwagonHost (KiwiVM) local traffic sync</summary>
-
-Because `api.64clouds.com` sits behind Cloudflare WAF and may return HTTP `403` to Workers, `pulsar-agent` (`v0.1.1+`) queries KiwiVM directly from the VPS every 10 minutes (2-minute retry on error) and reports billing traffic via `/api/report`. Set both `BWG_KIWIVM_VEID` and `BWG_KIWIVM_API_KEY` (legacy `PULSAR_KIWIVM_*` stays supported); local sync starts only when both values are present.
+Docker:
 
 ```bash
-printf 'BWG_KIWIVM_VEID=<VEID>\nBWG_KIWIVM_API_KEY=<API_KEY>\n' | sudo tee -a /etc/pulsar-agent/agent.env >/dev/null
-sudo systemctl restart pulsar-agent   # or: sudo docker restart pulsar-agent
+sudo docker rm -f pulsar-agent && curl -fsSL https://murelux.github.io/pulsar/pulsar-archive-keyring.gpg | sudo tee /usr/share/keyrings/pulsar-archive-keyring.gpg >/dev/null && echo "deb [signed-by=/usr/share/keyrings/pulsar-archive-keyring.gpg] https://murelux.github.io/pulsar stable main" | sudo tee /etc/apt/sources.list.d/pulsar.list >/dev/null && sudo apt update && sudo apt install -y -o Dpkg::Options::="--force-confold" pulsar-agent
 ```
 
-Credentials stay strictly on the VPS. `/admin` does not store VEID or API keys (legacy keys in SQLite are scrubbed automatically) and shows reported billing traffic read-only with a **Clear** button.
+systemd:
+
+```bash
+sudo systemctl disable --now pulsar-agent && sudo rm -f /etc/systemd/system/pulsar-agent.service && sudo systemctl daemon-reload && curl -fsSL https://murelux.github.io/pulsar/pulsar-archive-keyring.gpg | sudo tee /usr/share/keyrings/pulsar-archive-keyring.gpg >/dev/null && echo "deb [signed-by=/usr/share/keyrings/pulsar-archive-keyring.gpg] https://murelux.github.io/pulsar stable main" | sudo tee /etc/apt/sources.list.d/pulsar.list >/dev/null && sudo apt update && sudo apt install -y -o Dpkg::Options::="--force-confold" pulsar-agent
+```
 
 </details>
 
@@ -116,11 +103,10 @@ curl -fsSL https://status.example.com/install.sh | sudo sh -s -- --listen 127.0.
 
 ## Features
 
-- **Five themes**: Ghost (default), Koi Pond, Bamboo Scroll, Plum Blossom, Cliffside Pine, plus minimal mode.
+- **Five themes**: Ghost (default), Koi, Bamboo, Plum, Pine, plus Hidden mode.
 - **5-language i18n & native currencies**: Simplified/Traditional Chinese, English, Japanese, and Korean across public page and `/admin`, with auto-mapped currencies (`CNY / TWD / USD / JPY / KRW`).
-- **Admin console (`/admin`)**: auto-saved global display settings, server management with split copy buttons, and up to **24 regions / 48 TCP probes** hot-reloaded to collectors.
+- **Admin console (`/admin`)**: auto-saved global display settings, configurable report interval (default `15s`, `1-300s`) and offline threshold (default `180s`, `10-86400s`, auto-adjusted to `report_interval + 3600s` when `<= report_interval`), server management with split copy buttons, and up to **24 regions / 48 TCP probes** hot-reloaded to collectors.
 - **Latency & billing views**: carrier + region strips sorted by lowest ms, detail carrier tabs, peak smoothing, hover target tooltips, and compact `YYYY-MM-DD Renewal ...` lines.
-- **Free-tier friendly SQLite**: zero-write DO cold start, 1-minute metric buckets, deduplicated probe writes, 6-hour pruning, and write-quota backoff.
 
 ---
 
@@ -146,7 +132,7 @@ bun run cf:dry-run   # Worker build & dry-run check
 | `/api/nodes`, `/api/nodes/{id}/metrics`, `/api/config` | `GET` / `HEAD` | Public read-only | Other methods return 405; strips private fields |
 | `/api/ws` | WebSocket | Public read-only | Same-origin push stream |
 | `/api/report` | `POST` | Node Bearer token | SHA-256 + constant-time compare; 64 KB UTF-8 stream cap |
-| `/admin`, `/api/admin/*` | Admin | Cloudflare Access JWT | RS256 JWKS verification + `Sec-Fetch-Site`/origin CSRF guard |
+| `/admin`, `/api/admin`, `/api/admin/*` | Admin | Cloudflare Access JWT | RS256 JWKS verification + `Sec-Fetch-Site`/origin CSRF guard |
 | `/install.sh` | `GET` | Public | Dynamically injects request origin |
 
 - **Docker**: `FROM scratch`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 32 MB limit, UID/GID `65534:65534`.
